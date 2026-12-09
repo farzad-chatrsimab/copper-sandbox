@@ -102,7 +102,7 @@ If you fork the project under a different repository name, change `base` in `vit
 ## Roadmap
 
 - [x] Phase 1: scaffold, palette, boot screen, start menu, deployment
-- [ ] Phase 2: analog engine (netlist compiler, MNA, DC operating point, transient, device models)
+- [x] Phase 2: analog engine (netlist compiler, MNA, DC operating point, transient, device models)
 - [ ] Phase 3: workbench editor (breadboards, parts drawer, wiring, inspector, undo/redo, save/share)
 - [ ] Phase 4: power on (live simulation, current flow, voltage colours, interaction, rewind)
 - [ ] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)

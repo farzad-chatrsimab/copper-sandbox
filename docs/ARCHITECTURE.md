@@ -25,7 +25,7 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/ui/`                                 | Screens: boot screen, start menu, settings, routing                  |
 | `src/ui/components/`                      | Shared pieces: icons, pixel art, modal, toasts, page shell, hero art |
 | `src/ui/state/`                           | App state with Svelte runes: settings, toasts                        |
-| `src/engine/` _(Phase 2)_                 | The analog engine: circuit format, compiler, solver, device models   |
+| `src/engine/`                             | The analog engine: circuit format, compiler, solver, device models   |
 | `src/ui/board/`, `src/ui/sandbox/` _(3+)_ | The bench canvas and the workbench screen                            |
 | `src/content/` _(Phase 8)_                | Field Guide entries, scenarios and challenges                        |
 
@@ -50,23 +50,93 @@ and a refresh never 404s. `public/404.html` sends any unknown path home. Setting
 data, sanitised on load (`src/ui/state/settings-data.ts`) and saved to localStorage; the
 theme, CRT and reduced-motion classes are applied to `<html>` as they change.
 
-## The engine (Phase 2)
+## The engine
 
-The plan for the simulator, filled in as each phase lands:
+`src/engine` is plain TypeScript with no DOM, so the same code runs in the simulation
+worker, in tests and (for the netlist and static checks) in the UI.
 
-- **Compile.** Part positions become nets with union-find: legs in the same breadboard
-  strip, coincident legs and wire ends, and wires. Static checks run here: open loops, a
-  part shorted out by a breadboard strip, floating gates, no ground.
-- **Solve.** Modified nodal analysis: node voltages plus branch currents for voltage
-  sources, in a small dense matrix solved by LU decomposition with partial pivoting.
-- **DC operating point.** Newton-Raphson with SPICE-style junction voltage limiting, gmin
-  stepping and source stepping.
-- **Transient.** Trapezoidal companion models for capacitors and inductors (backward Euler
-  after switching events), with an adaptive time step.
-- **Heat and damage.** Each part has a small thermal model and ratings; past them it
-  smokes, burns or pops, and stays broken until replaced.
-- **Determinism.** No wall clock and no `Math.random` in the engine: the same circuit and
-  inputs always give the same waveforms.
+### Circuits and parts
+
+A circuit (`copper-sandbox/circuit` v1) is parts, wires and notes. Positions are grid
+cells: one cell is one breadboard hole pitch, 0.1" (2.54 mm). A part has a type, an anchor
+`(x, y)` (always its first leg), a rotation in quarter turns and props. A wire has two end
+points and optional bends.
+
+`parts/defs.ts` is the catalog: each part's legs (offsets from the anchor), the props the
+inspector edits (with defaults, ranges and choices; `live` props change without a
+rebuild), groups of legs joined inside the part (a push button's pairs) and groups that are
+electrically separate (a relay's coil and contacts). `parts/models.ts` holds the numbers
+behind each model, taken from datasheets and published SPICE models.
+
+`circuit.ts` validates anything loaded from a file or a share link (`normalizeCircuit`):
+unknown parts, bad ids and out-of-range values are dropped or clamped with a note.
+
+### Compiling a netlist
+
+`netlist.ts` turns positions into nets with union-find:
+
+- a leg or wire end in a breadboard hole joins that hole's metal strip (columns of five,
+  rails along the edges; see `geometry.ts` for the hole layouts);
+- anything at exactly the same grid point touches;
+- a wire joins its two ends, and never what it merely crosses;
+- legs joined inside a part are one net.
+
+Each net also keeps the geometry of its metal (points, and the wire, strip and bridge
+segments between them), so the UI can show current flowing along wires and under the
+board. One net in each separate circuit is 0 V: a ground symbol if there is one, else a
+battery's − terminal. The compiler also runs the static checks (a part with both legs in
+one strip, a short-circuited battery, legs that lead nowhere, a floating MOSFET gate) and
+computes a signature of the wiring, so the runner can tell a moved part (nothing changes)
+from a rewired one.
+
+### Solving
+
+`sim/simulator.ts` does modified nodal analysis: one unknown per net voltage, plus branch
+currents (batteries, inductors, motors) and internal nodes (a diode's junction behind its
+series resistance). Devices (`devices/`) stamp themselves into a small dense matrix,
+solved by LU decomposition with partial pivoting (`sim/matrix.ts`); when the matrix is
+exactly the same as last time, the factorisation is reused.
+
+- **Nonlinear parts** are linearised and solved by Newton-Raphson, with SPICE's junction
+  voltage limiting (`pnjlim`, `fetlim`, `limvds`) and exponentials that grow linearly
+  past e^80 instead of overflowing. A tiny conductance (gmin) from every node to 0 V keeps
+  floating nets solvable.
+- **DC operating point**: plain Newton first, then gmin stepping, then source stepping.
+- **Transient**: power-on starts from nothing (capacitors empty, coils still), like real
+  life. Capacitors and inductors become companion models: trapezoidal rule normally,
+  backward Euler for the first step after anything jumps (a switch, a fuse). The step size
+  adapts to the local truncation error of every capacitor voltage and inductor current
+  (estimated against a quadratic predictor), grows when nothing is happening and restarts
+  tiny after a jump, so a coil's kick when its current is cut is caught in detail.
+- **Slow physics** rides along each accepted step: filament temperature (bulbs), fuse
+  heating, battery charge, motor speed (solved implicitly with the armature current), relay
+  armatures with their operate and release times.
+- **Determinism**: no wall clock and no `Math.random` in the engine. `run(dt)` never cuts a
+  step short to land on a frame: the overshoot is taken off the next call, so the steps
+  and the answers are the same however time is chopped into frames. Snapshots capture the
+  whole state for rewinding.
+
+Device models in brief: diodes, Zeners and LEDs are Shockley junctions with series
+resistance and an exponential reverse breakdown (LED saturation currents are fitted so
+each colour has its rated forward voltage at 20 mA); bipolar transistors are Ebers-Moll
+(transport form) with collector avalanche far above their rating; MOSFETs are square-law
+with a smooth (softplus) turn-on, a gate capacitance that holds charge when the gate
+floats, and an avalanching body diode; batteries have an EMF and internal resistance that
+both sag as they discharge; inductors have winding resistance and a little capacitance
+between turns, which bounds the flyback spike.
+
+`sim/currents.ts` spreads leg currents along a net's metal (unit resistance per segment:
+exact along chains, sensible around loops), for drawing current flow in any view.
+
+### The runner
+
+`session/runner.ts` owns the simulator: it advances simulated time against the real clock
+(at a chosen speed, from 0.0001× slow motion to 10×), takes rewind snapshots, applies
+edits while running (props live, rewiring by rebuilding and carrying each part's state
+across) and sends frames: net voltages, leg currents and heat averaged since the last
+frame (so a blinking LED's brightness is its average), and per-part readouts. It runs in a
+Web Worker (`worker.ts`) or on the main thread (`host.ts`, used by tests), behind the
+typed protocol in `protocol.ts`.
 
 ## Testing
 
