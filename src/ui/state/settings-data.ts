@@ -1,0 +1,70 @@
+import { DEFAULT_THEME, THEME_IDS, type ThemeId } from '../../styles/palette';
+
+export type MotionPref = 'system' | 'reduce' | 'full';
+
+/**
+ * Which way the animated dots move. Conventional current flows from + to −; the electrons
+ * that actually move in a metal wire drift the other way, from − to +.
+ */
+export type FlowStyle = 'conventional' | 'electron';
+
+/** Everything the user can change in Settings. Persisted in localStorage. */
+export interface SettingsData {
+  sound: boolean;
+  volume: number;
+  crt: boolean;
+  motion: MotionPref;
+  theme: ThemeId;
+  showBoot: boolean;
+  flow: FlowStyle;
+  /** Animate current as moving dots. */
+  currentDots: boolean;
+  /** Colour wires and legs by their voltage. */
+  voltageColors: boolean;
+  narration: boolean;
+  minimap: boolean;
+}
+
+export const DEFAULT_SETTINGS: SettingsData = {
+  sound: true,
+  volume: 0.6,
+  crt: true,
+  motion: 'system',
+  theme: DEFAULT_THEME,
+  showBoot: true,
+  flow: 'conventional',
+  currentDots: true,
+  voltageColors: true,
+  narration: false,
+  minimap: true,
+};
+
+export const SETTINGS_KEY = 'copper-sandbox:settings:v1';
+
+const BOOLEANS = [
+  'sound',
+  'crt',
+  'showBoot',
+  'currentDots',
+  'voltageColors',
+  'narration',
+  'minimap',
+] as const;
+
+/** Merge untrusted stored data over the defaults, dropping anything malformed. */
+export function sanitizeSettings(raw: unknown): SettingsData {
+  const out: SettingsData = { ...DEFAULT_SETTINGS };
+  if (!raw || typeof raw !== 'object') return out;
+  const r = raw as Record<string, unknown>;
+  for (const k of BOOLEANS) {
+    if (typeof r[k] === 'boolean') out[k] = r[k];
+  }
+  if (typeof r.volume === 'number' && Number.isFinite(r.volume)) {
+    out.volume = Math.min(1, Math.max(0, r.volume));
+  }
+  if (r.motion === 'system' || r.motion === 'reduce' || r.motion === 'full') out.motion = r.motion;
+  if (typeof r.theme === 'string' && (THEME_IDS as string[]).includes(r.theme))
+    out.theme = r.theme as ThemeId;
+  if (r.flow === 'conventional' || r.flow === 'electron') out.flow = r.flow;
+  return out;
+}
