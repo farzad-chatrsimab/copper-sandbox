@@ -8,6 +8,7 @@
   import Toasts from '../components/Toasts.svelte';
   import { router } from '../router.svelte';
   import { doc } from '../state/doc.svelte';
+  import { sim } from '../state/sim.svelte';
   import { loadAutosave, saveAutosave, saveCircuit } from '../state/persist';
   import { decodeCircuit } from '../state/share';
   import { toast } from '../state/toast.svelte';
@@ -17,6 +18,7 @@
   import Inspector from './Inspector.svelte';
   import ProblemsPanel from './ProblemsPanel.svelte';
   import ShareDialog from './ShareDialog.svelte';
+  import RunBar from './RunBar.svelte';
   import Topbar from './Topbar.svelte';
 
   const NARROW = 900;
@@ -112,6 +114,7 @@
   });
 
   onMount(() => {
+    sim.start();
     const hide = () => {
       if (document.visibilityState === 'hidden') void flush();
     };
@@ -123,6 +126,7 @@
     };
     window.addEventListener('resize', resize);
     return () => {
+      sim.stop();
       void flush();
       ctl.cancel();
       document.removeEventListener('visibilitychange', hide);
@@ -200,7 +204,32 @@
       if (e.key === 'Escape' && (ctl.placing || ctl.wiring)) ctl.cancel();
       return;
     }
+    if (!mod && !e.altKey && simKey(e.key)) {
+      e.preventDefault();
+      return;
+    }
     if (ctl.keyDown(e)) e.preventDefault();
+  }
+
+  /** Power and time keys: P power, K pause, . step, , step back. */
+  function simKey(key: string): boolean {
+    switch (key) {
+      case 'p':
+      case 'P':
+        sim.togglePower();
+        return true;
+      case 'k':
+      case 'K':
+        sim.toggleRun();
+        return true;
+      case '.':
+        sim.step();
+        return true;
+      case ',':
+        sim.stepBack();
+        return true;
+    }
+    return false;
   }
 
   function closeOnNarrow(): void {
@@ -255,6 +284,7 @@
       <div class="side left"><Drawer controller={ctl} onpick={closeOnNarrow} /></div>
     {/if}
     <div class="center">
+      <RunBar />
       <div class="stage">
         <BenchCanvas controller={ctl} />
       </div>

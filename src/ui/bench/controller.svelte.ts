@@ -33,6 +33,7 @@ import {
   type Items,
 } from '../state/commands';
 import { doc } from '../state/doc.svelte';
+import { sim } from '../state/sim.svelte';
 import {
   NO_SELECTION,
   selectionIds,
@@ -64,6 +65,8 @@ import { wireColorName } from './sprites';
 
 const DRAG_THRESHOLD = 4;
 
+const partType = (scene: Scene, id: string) => scene.byId.get(id)?.part.type ?? '';
+
 export interface ControllerHooks {
   /** Double-click on a part: show its settings. */
   inspect?: (id: string) => void;
@@ -84,7 +87,28 @@ type Mode =
   | { kind: 'bend'; wire: string; index: number; before: WireInstance; at: Pt }
   | { kind: 'place'; type: string; props: Props; rot: Rot; at: Pt | null; dragging: boolean; moved: boolean }
   | { kind: 'paste'; items: Items; at: Pt | null }
-  | { kind: 'resize'; note: string; before: NoteInstance };
+  | { kind: 'resize'; note: string; before: NoteInstance }
+  /** While the circuit runs: holding a push button down. */
+  | { kind: 'hold'; part: string }
+  /** While the circuit runs: turning a knob by dragging up and down. */
+  | { kind: 'knob'; part: string; y: number; start: number }
+  /** While the circuit runs: a click flips a switch (a drag still moves it). */
+  | { kind: 'flip'; part: string; press: PressMode };
+
+type PressMode = { kind: 'press'; screen: XY; world: XY; pick: Pick; shift: boolean; touch: boolean };
+
+/** Parts you can work by hand while the circuit runs. */
+const HANDS_ON = new Set(['button', 'pot', 'switch', 'slide']);
+
+/** What the pointer can do to a part while the circuit runs. */
+const HANDS_ON_HINT: Record<string, string> = {
+  button: 'Press and hold it. (Shift-drag to move it.)',
+  switch: 'Click to flip it. (Drag to move it.)',
+  slide: 'Click to slide it across. (Drag to move it.)',
+  pot: 'Drag up or down, or scroll, to turn the knob. (Shift-drag to move it.)',
+  ldr: 'Scroll over it to shine more or less light on it.',
+  ntc: 'Scroll over it to warm it up or cool it down.',
+};
 
 interface PointerInfo {
   x: number;
@@ -219,7 +243,7 @@ export class BenchController {
     }
     const w = this.world(p);
     const pick = this.scene.pick(w.x, w.y, this.tolerance);
-    this.mode = {
+    const press: PressMode = {
       kind: 'press',
       screen: p,
       world: w,
@@ -227,6 +251,83 @@ export class BenchController {
       shift: e.shiftKey,
       touch: e.pointerType === 'touch',
     };
+    // A running circuit's buttons, switches and knobs work by hand (Shift or Alt: edit instead).
+    if (sim.powered && pick.kind === 'part' && !e.shiftKey && !e.altKey && this.handsOn(pick.part, p, press))
+      return;
+    this.mode = press;
+  }
+
+  /** Start working a part by hand; false when it is not that kind of part. */
+  private handsOn(id: string, p: XY, press: PressMode): boolean {
+    const part = this.scene.byId.get(id)?.part;
+    if (!part || !HANDS_ON.has(part.type) || part.props.dead) return false;
+    switch (part.type) {
+      case 'button':
+        sim.press(id, true);
+        this.mode = { kind: 'hold', part: id };
+        this.status = `Holding ${this.scene.labels.get(id) ?? 'the button'} down.`;
+        return true;
+      case 'pot':
+        this.mode = { kind: 'knob', part: id, y: p.y, start: Number(part.props.turn ?? 0.5) };
+        this.status = 'Drag up or down to turn the knob.';
+        return true;
+      default:
+        this.mode = { kind: 'flip', part: id, press };
+        return true;
+    }
+  }
+
+  /** Flip a switch or slide switch while running. */
+  private flip(id: string): void {
+    const part = this.scene.byId.get(id)?.part;
+    if (!part) return;
+    const label = this.scene.labels.get(id) ?? 'the switch';
+    if (part.type === 'switch') {
+      const on = !part.props.on;
+      sim.setLive(id, { on });
+      this.status = `${label} is ${on ? 'on' : 'off'}.`;
+    } else {
+      const right = !part.props.right;
+      sim.setLive(id, { right });
+      this.status = `${label}: slider to the ${right ? 'right' : 'left'}.`;
+    }
+    sfx.play('click');
+  }
+
+  /** Turn a knob, shine more light, warm up a thermistor (mouse wheel over it while running). */
+  private wheelPart(e: WheelEvent, p: XY): boolean {
+    if (!sim.powered || e.ctrlKey || e.metaKey) return false;
+    const w = this.world(p);
+    const pick = this.scene.pick(w.x, w.y, this.tolerance);
+    if (pick.kind !== 'part') return false;
+    const part = this.scene.byId.get(pick.part)?.part;
+    if (!part || part.props.dead) return false;
+    const up = (e.deltaY || -e.deltaX) < 0;
+    const label = this.scene.labels.get(part.id) ?? part.type;
+    switch (part.type) {
+      case 'pot': {
+        const turn =
+          Math.round(Math.min(1, Math.max(0, Number(part.props.turn ?? 0.5) + (up ? 0.05 : -0.05))) * 100) /
+          100;
+        sim.setLive(part.id, { turn });
+        this.status = `${label} knob: ${Math.round(turn * 100)} %.`;
+        return true;
+      }
+      case 'ldr': {
+        const lux = Math.min(100000, Math.max(0.1, Number(part.props.lux ?? 300) * (up ? 1.5 : 1 / 1.5)));
+        const rounded = Number(lux.toPrecision(2));
+        sim.setLive(part.id, { lux: rounded });
+        this.status = `Light on ${label}: ${rounded} lx.`;
+        return true;
+      }
+      case 'ntc': {
+        const celsius = Math.min(150, Math.max(-40, Number(part.props.celsius ?? 25) + (up ? 5 : -5)));
+        sim.setLive(part.id, { celsius });
+        this.status = `${label} is at ${celsius} °C.`;
+        return true;
+      }
+    }
+    return false;
   }
 
   pointerMove(e: PointerEvent): void {
@@ -283,6 +384,23 @@ export class BenchController {
       case 'resize':
         this.updateResize(m, p);
         return;
+      case 'knob': {
+        const turn = Math.round(Math.min(1, Math.max(0, m.start + (m.y - p.y) / 150)) * 100) / 100;
+        const part = this.scene.byId.get(m.part)?.part;
+        if (part && Number(part.props.turn) !== turn) {
+          sim.setLive(m.part, { turn });
+          this.status = `${this.scene.labels.get(m.part) ?? 'Knob'}: ${Math.round(turn * 100)} %.`;
+        }
+        return;
+      }
+      case 'flip':
+        if (Math.hypot(p.x - m.press.screen.x, p.y - m.press.screen.y) >= DRAG_THRESHOLD) {
+          this.mode = m.press;
+          this.beginDrag(m.press, p);
+        }
+        return;
+      case 'hold':
+        return;
     }
   }
 
@@ -338,6 +456,19 @@ export class BenchController {
       case 'resize':
         this.endResize(m);
         return;
+      case 'hold':
+        this.mode = { kind: 'idle' };
+        sim.press(m.part, false);
+        this.status = `Let go of ${this.scene.labels.get(m.part) ?? 'the button'}.`;
+        return;
+      case 'knob':
+        this.mode = { kind: 'idle' };
+        sfx.play('tick');
+        return;
+      case 'flip':
+        this.mode = { kind: 'idle' };
+        this.flip(m.part);
+        return;
     }
   }
 
@@ -351,6 +482,9 @@ export class BenchController {
 
   pointerCancel(e: PointerEvent): void {
     this.pointers.delete(e.pointerId);
+    const m = this.mode;
+    if (m.kind === 'hold') sim.press(m.part, false);
+    if (m.kind === 'hold' || m.kind === 'knob' || m.kind === 'flip') this.mode = { kind: 'idle' };
     this.abortDrag();
     if (this.mode.kind !== 'place' && this.mode.kind !== 'wire' && this.mode.kind !== 'paste')
       this.mode = { kind: 'idle' };
@@ -376,6 +510,7 @@ export class BenchController {
   wheel(e: WheelEvent): void {
     e.preventDefault();
     const p = this.local(e);
+    if (this.mode.kind === 'idle' && this.wheelPart(e, p)) return;
     const mouseWheel =
       e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 40 && e.deltaX === 0 && Number.isInteger(e.deltaY));
     if (e.ctrlKey || e.metaKey || mouseWheel) {
@@ -496,9 +631,13 @@ export class BenchController {
           ? 'pointer'
           : pick.kind === 'note' && pick.resize
             ? 'nwse-resize'
-            : pick.kind === 'part' || pick.kind === 'board' || pick.kind === 'note'
-              ? 'move'
-              : 'default';
+            : pick.kind === 'part' && sim.powered && HANDS_ON.has(partType(this.scene, pick.part))
+              ? pick.kind === 'part' && partType(this.scene, pick.part) === 'pot'
+                ? 'ns-resize'
+                : 'pointer'
+              : pick.kind === 'part' || pick.kind === 'board' || pick.kind === 'note'
+                ? 'move'
+                : 'default';
   }
 
   private hideTip(): void {
@@ -543,7 +682,12 @@ export class BenchController {
       }
       case 'part': {
         const s = scene.byId.get(pick.part);
-        return s ? `${partTitle(s.part, s.label)}. Drag to move, R to turn, double-click for settings.` : '';
+        if (!s) return '';
+        if (sim.powered && !s.part.props.dead) {
+          const hint = HANDS_ON_HINT[s.part.type];
+          if (hint) return `${partTitle(s.part, s.label)}. ${hint}`;
+        }
+        return `${partTitle(s.part, s.label)}. Drag to move, R to turn, double-click for settings.`;
       }
       case 'board': {
         const s = scene.byId.get(pick.part);

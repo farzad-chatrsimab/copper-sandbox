@@ -173,6 +173,34 @@ link carries the whole circuit as compressed JSON in the URL (`ui/state/share.ts
 everything that comes back in, from links, files or saves, is checked and repaired by
 `normalizeCircuit` before it is used.
 
+## Power on
+
+`ui/state/sim.svelte.ts` connects the workbench to the runner. **Power on** starts a
+module Web Worker (or, where workers are missing, runs the runner on the page) and sends
+it the circuit; from then on every edit is sent too, at most once a frame, and the runner
+applies it without a restart: property changes live, rewiring by rebuilding with the
+charges, speeds and temperatures carried across. Frames come back about 30 times a second.
+Each frame is paired with the netlist of the exact circuit version it was computed from,
+so a frame that arrives just after an edit is still drawn correctly.
+
+The bench draws a frame in layers (`ui/bench/live.ts`):
+
+- **Voltages** colour the metal: wires get a glow, breadboard strips a bar between the
+  holes in use, on a ramp from blue at 0 V to red at the circuit's highest voltage.
+- **Current** moves as dots along wires, strips and through parts, faster for more current
+  (on a log scale), in the direction of conventional current or of the electrons. The
+  simulator only knows the current at each leg; how it spreads through a net's metal is
+  worked out by `CurrentSolver`, treating every piece of wire and strip as an equal tiny
+  resistance.
+- **Parts** show what they are doing: LEDs and bulbs glow with their current and
+  temperature, motors spin at their real speed, buzzers ripple (and sound), held buttons
+  sink, relays light up when they pull in.
+
+While powered, buttons, switches and knobs work by hand on the bench (press and hold,
+click, drag or scroll); those changes are kept with the circuit but are not undo steps.
+The run bar pauses and steps time, sets the speed from 10× down to 1/10,000 slow motion,
+restarts from zero, and rewinds through the last minute along a timeline of snapshots.
+
 ## Testing
 
 - **Unit tests** (Vitest) cover the engine (units, circuits, netlists, DC and transient
@@ -180,8 +208,10 @@ everything that comes back in, from links, files or saves, is checked and repair
   stays distinct), the pixel font, settings sanitising, routing, and the editor: undo and
   redo with merging, the bench's move rules, turning, wire paths, pasting, hit testing,
   the camera, share links and the starter circuits (the first circuit lights its LED at
-  about 15 mA).
+  about 15 mA), and the live view (voltage colours, the same current all the way round a
+  series loop, current direction, dot motion, LED brightness).
 - **End-to-end tests** (Playwright) boot the app, check the start menu and that settings
-  survive a reload.
+  survive a reload, build and undo on the workbench, open a share link, keep the circuit
+  across a reload, and switch the bench on to read the LED's current from the worker.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

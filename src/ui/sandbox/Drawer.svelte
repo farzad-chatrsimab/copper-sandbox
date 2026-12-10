@@ -50,7 +50,11 @@
 
   function down(e: PointerEvent, card: Card): void {
     if (e.button !== 0) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Already released: the card still places on click.
+    }
     dragging = { id: e.pointerId };
     ctl.beginPlace(card.type, {}, true);
     sfx.play('select');

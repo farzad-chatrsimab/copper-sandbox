@@ -2,9 +2,11 @@
   import { onMount } from 'svelte';
   import { onPaletteChange } from '../../styles/tokens';
   import type { BenchController } from '../bench/controller.svelte';
-  import { render } from '../bench/render';
+  import { Flow, segments } from '../bench/live';
+  import { render, type LiveDraw } from '../bench/render';
   import { doc } from '../state/doc.svelte';
   import { settings } from '../state/settings.svelte';
+  import { sim } from '../state/sim.svelte';
 
   interface Props {
     controller: BenchController;
@@ -17,10 +19,19 @@
   let raf = 0;
   let dpr = 1;
 
+  /** Where the current dots are (carried from frame to frame). */
+  const flow = new Flow();
+  /** Real time since the bench was switched on (for blinks and wobbles). */
+  let clock = 0;
+  let lastTick = 0;
+
+  /** The paths current takes in the latest frame. */
+  const segs = $derived(sim.live ? segments(doc.scene, sim.live) : []);
+
   /** Parts with problems get a badge: red for errors, amber for warnings. */
   const badges = $derived.by(() => {
     const map = new Map<string, 'error' | 'warning'>();
-    for (const d of doc.diagnostics) {
+    for (const d of [...doc.diagnostics, ...sim.runtime, ...sim.damage]) {
       if (d.severity === 'info') continue;
       for (const id of d.parts ?? []) {
         if (d.severity === 'error') map.set(id, 'error');
@@ -34,9 +45,35 @@
     if (!raf && typeof requestAnimationFrame !== 'undefined') raf = requestAnimationFrame(frame);
   }
 
-  function frame(): void {
+  function frame(now: number): void {
     raf = 0;
+    const dt = lastTick ? Math.min(0.1, (now - lastTick) / 1000) : 0;
+    lastTick = now;
+    const live = sim.live;
+    if (live) {
+      clock += dt;
+      const animate = sim.running && !settings.reducedMotion;
+      if (animate && settings.data.currentDots) flow.advance(segs, dt, settings.data.flow === 'electron');
+      // Keep drawing while the circuit runs: the dots, the glows and the motors move.
+      if (animate) invalidate();
+    } else {
+      clock = 0;
+      lastTick = 0;
+    }
     if (!ctx || ctl.width <= 0 || ctl.height <= 0) return;
+    const liveDraw: LiveDraw | null = live
+      ? {
+          frame: live,
+          segments: segs,
+          flow,
+          style: {
+            volts: settings.data.voltageColors,
+            dots: settings.data.currentDots,
+            electrons: settings.data.flow === 'electron',
+            clock,
+          },
+        }
+      : null;
     render(ctx, {
       scene: doc.scene,
       camera: ctl.camera,
@@ -48,6 +85,7 @@
       badges,
       labels: settings.data.labels,
       minimap: settings.data.minimap,
+      live: liveDraw,
     });
   }
 
@@ -73,8 +111,16 @@
     void settings.data.minimap;
     void settings.data.labels;
     void settings.data.theme;
+    void settings.data.voltageColors;
+    void settings.data.currentDots;
+    void settings.data.flow;
+    void sim.live;
     ctl.overlayMinimap = settings.data.minimap;
     invalidate();
+  });
+
+  $effect(() => {
+    if (!sim.powered) flow.clear();
   });
 
   // A circuit was loaded while the canvas is already showing: fit it.
@@ -110,7 +156,11 @@
 
   function down(e: PointerEvent): void {
     canvas.focus({ preventScroll: true });
-    if (e.pointerType !== 'mouse' || e.button === 0) canvas.setPointerCapture?.(e.pointerId);
+    try {
+      if (e.pointerType !== 'mouse' || e.button === 0) canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // The pointer is already gone (released before this handler ran): nothing to capture.
+    }
     ctl.pointerDown(e);
   }
 

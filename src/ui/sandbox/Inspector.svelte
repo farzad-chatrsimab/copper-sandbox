@@ -22,6 +22,7 @@
   import { partValue } from '../describe';
   import { ChangeItems, cloneNote, clonePart, cloneWire, RenameCircuit } from '../state/commands';
   import { doc } from '../state/doc.svelte';
+  import LiveReadings from './LiveReadings.svelte';
   import NumberField from './NumberField.svelte';
   import { partPreview } from './preview';
 
@@ -221,6 +222,8 @@
       </div>
     </header>
     <p class="blurb">{def.blurb}</p>
+
+    <LiveReadings {part} />
 
     {#if bands}
       <section>

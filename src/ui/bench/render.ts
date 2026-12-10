@@ -12,6 +12,16 @@ import { SLOT } from '../../styles/palette';
 import { color } from '../../styles/tokens';
 import type { Selection } from '../state/selection';
 import { LOD_BLOCKS, LOD_DETAIL, type Camera } from './camera';
+import {
+  drawDots,
+  drawLiveParts,
+  drawStripVoltages,
+  drawWireVoltages,
+  type Flow,
+  type LiveFrame,
+  type LiveStyle,
+  type Segment,
+} from './live';
 import type { Scene } from './scene';
 import { AP, blockColor, lighter, partSprite, type Sprite } from './sprites';
 
@@ -56,6 +66,15 @@ export interface RenderInput {
   badges: ReadonlyMap<string, 'error' | 'warning'>;
   labels: boolean;
   minimap: boolean;
+  /** The running circuit, when the bench is switched on. */
+  live: LiveDraw | null;
+}
+
+export interface LiveDraw {
+  frame: LiveFrame;
+  segments: Segment[];
+  flow: Flow;
+  style: LiveStyle;
 }
 
 export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void {
@@ -83,13 +102,16 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
     else if (overlay.hoverPart === s.part.id) outline(ctx, cam, s.body, FOG, 2);
   }
 
+  const live = input.live;
+  if (live?.style.volts && !blocks) drawStripVoltages(ctx, cam, live.frame);
   for (const id of overlay.strips) drawStrip(ctx, cam, scene, id);
 
+  const angle = (part: PartInstance) => live?.frame.frame.readouts[part.id]?.angle ?? 0;
   for (const s of scene.items) {
     if (!visible(s.body)) continue;
     const selected = input.selection.parts.has(s.part.id);
     if (blocks) drawBlock(ctx, cam, s.body, blockColor(s.part.type));
-    else drawPart(ctx, cam, s.part);
+    else drawPart(ctx, cam, s.part, angle(s.part));
     if (selected) outline(ctx, cam, s.body, AMBER, 2);
     else if (overlay.hoverPart === s.part.id) outline(ctx, cam, s.body, FOG, 1);
     if (!blocks && (selected || overlay.hoverPart === s.part.id)) {
@@ -100,6 +122,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
     }
   }
 
+  if (live?.style.volts) drawWireVoltages(ctx, cam, scene, live.frame);
   for (const w of scene.wires) {
     const sel = input.selection.wires.has(w.wire.id);
     drawWire(
@@ -109,6 +132,11 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
       w.wire.color,
       sel ? 'selected' : overlay.hoverWire === w.wire.id ? 'hover' : null,
     );
+  }
+
+  if (live) {
+    if (live.style.dots) drawDots(ctx, cam, live.segments, live.flow, live.style.electrons);
+    drawLiveParts(ctx, cam, scene, live.frame, live.style);
   }
 
   if (!blocks) {
@@ -207,10 +235,10 @@ export function drawSprite(
   ctx.restore();
 }
 
-function drawPart(ctx: CanvasRenderingContext2D, cam: Camera, part: PartInstance): void {
+function drawPart(ctx: CanvasRenderingContext2D, cam: Camera, part: PartInstance, angle = 0): void {
   const sprite = partSprite(part);
   if (sprite) drawSprite(ctx, cam, sprite, part.x, part.y, part.rot);
-  if (part.type === 'motor') drawPropeller(ctx, cam, part, 0);
+  if (part.type === 'motor') drawPropeller(ctx, cam, part, angle);
 }
 
 /** The motor's shaft flag (it spins once the circuit runs). */

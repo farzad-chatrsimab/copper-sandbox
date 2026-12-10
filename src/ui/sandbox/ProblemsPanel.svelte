@@ -2,6 +2,7 @@
   import type { Diagnostic } from '../../engine';
   import Icon from '../components/Icon.svelte';
   import { doc } from '../state/doc.svelte';
+  import { sim } from '../state/sim.svelte';
 
   interface Props {
     /** Select and show the parts a problem is about. */
@@ -13,7 +14,9 @@
 
   /** Errors first, then warnings, then gentle notes ("R2 isn't connected yet"). */
   const RANK = { error: 0, warning: 1, info: 2 } as const;
-  const list = $derived([...doc.diagnostics].sort((a, b) => RANK[a.severity] - RANK[b.severity]));
+  const list = $derived(
+    [...sim.damage, ...sim.runtime, ...doc.diagnostics].sort((a, b) => RANK[a.severity] - RANK[b.severity]),
+  );
   const errors = $derived(list.filter((d) => d.severity === 'error').length);
   const warnings = $derived(list.filter((d) => d.severity === 'warning').length);
   const notes = $derived(list.length - errors - warnings);

@@ -95,7 +95,8 @@ class CircuitDoc {
     this.history.clear();
     this.selection = NO_SELECTION;
     this.changed();
-    this.dirty = false;
+    // Autosave it, so a reload brings back this circuit (not the one before it).
+    this.dirty = true;
     this.dirtySinceSave = false;
     this.loads++;
     this.validateNow();

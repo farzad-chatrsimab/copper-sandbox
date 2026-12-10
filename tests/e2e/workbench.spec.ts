@@ -36,3 +36,22 @@ test('the circuit survives a reload', async ({ page }) => {
   await page.reload();
   await expect(page.getByText('3 parts', { exact: true })).toBeVisible();
 });
+
+test('switching the bench on lights the first LED with about 15 mA', async ({ page }) => {
+  await page.goto('./#/sandbox?new=first');
+  await page.getByRole('button', { name: 'Power on' }).click();
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  // Visit the parts with ] until the LED is in the inspector.
+  await page.getByRole('application', { name: /Workbench/ }).focus();
+  const label = page.getByRole('textbox', { name: 'Label' });
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press(']');
+    if ((await label.count()) && (await label.inputValue()) === 'LED1') break;
+  }
+  await expect(label).toHaveValue('LED1');
+  await expect(page.getByRole('region', { name: 'Live readings' })).toContainText(/1[45]\.\d mA/);
+  // P switches it off again.
+  await page.getByRole('application', { name: /Workbench/ }).focus();
+  await page.keyboard.press('p');
+  await expect(page.getByRole('button', { name: 'Power on' })).toBeVisible();
+});
