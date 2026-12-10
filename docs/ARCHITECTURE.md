@@ -17,17 +17,19 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 
 ## Source layout
 
-| Path                                      | What lives there                                                     |
-| ----------------------------------------- | -------------------------------------------------------------------- |
-| `src/styles/`                             | The 16-colour palette, themes, design tokens and global CSS          |
-| `src/assets/`                             | The 3×5 pixel font and the 12×12 pixel-art icons                     |
-| `src/audio/`                              | Chiptune sound effects, synthesised with the Web Audio API           |
-| `src/ui/`                                 | Screens: boot screen, start menu, settings, routing                  |
-| `src/ui/components/`                      | Shared pieces: icons, pixel art, modal, toasts, page shell, hero art |
-| `src/ui/state/`                           | App state with Svelte runes: settings, toasts                        |
-| `src/engine/`                             | The analog engine: circuit format, compiler, solver, device models   |
-| `src/ui/board/`, `src/ui/sandbox/` _(3+)_ | The bench canvas and the workbench screen                            |
-| `src/content/` _(Phase 8)_                | Field Guide entries, scenarios and challenges                        |
+| Path                       | What lives there                                                     |
+| -------------------------- | -------------------------------------------------------------------- |
+| `src/styles/`              | The 16-colour palette, themes, design tokens and global CSS          |
+| `src/assets/`              | The 3×5 pixel font and the 12×12 pixel-art icons                     |
+| `src/audio/`               | Chiptune sound effects, synthesised with the Web Audio API           |
+| `src/ui/`                  | Screens: boot screen, start menu, settings, routing                  |
+| `src/ui/components/`       | Shared pieces: icons, pixel art, modal, toasts, page shell, hero art |
+| `src/ui/state/`            | App state: settings, toasts, the open circuit, undo, saves, links    |
+| `src/engine/`              | The analog engine: circuit format, compiler, solver, device models   |
+| `src/ui/bench/`            | The bench: camera, scene and hit tests, edits, sprites, renderer     |
+| `src/ui/sandbox/`          | The workbench screen: canvas, drawer, inspector, top bar, dialogs    |
+| `src/circuits/`            | Ready-made circuits (the first circuit, the empty bench)             |
+| `src/content/` _(Phase 8)_ | Field Guide entries, scenarios and challenges                        |
 
 ## Colours
 
@@ -138,10 +140,47 @@ frame (so a blinking LED's brightness is its average), and per-part readouts. It
 Web Worker (`worker.ts`) or on the main thread (`host.ts`, used by tests), behind the
 typed protocol in `protocol.ts`.
 
+## The workbench editor
+
+The open circuit lives in `ui/state/doc.svelte.ts`. It is plain data (`$state.raw`)
+changed in place only through **commands** (`ui/state/commands.ts`): add, remove and
+change items, rename. Every command can revert itself, so `History` gives undo and redo;
+quick edits with the same merge key (arrow-key nudges, typing a value) become one step.
+Each change bumps a version number, which rebuilds the **scene** (`ui/bench/scene.ts`)
+lazily: part shapes, breadboard holes and strips, legs and wire ends by point, and the
+hit test (`pick`) that decides what is under the pointer, in priority order (wire ends,
+bends, loose legs, wires, parts, holes, boards, notes). After a short pause the circuit is
+compiled again and its static checks fill the Problems panel and the warning badges.
+
+Connections come only from positions, exactly as on a real bench: two legs or wire ends
+on one point touch, and holes in one breadboard strip are joined underneath. So moving
+things has to follow the bench's physical rules (`ui/bench/edits.ts`): a breadboard
+carries the parts plugged into it and the wire ends in its holes; a part drags the wire
+ends clipped onto its free legs, but not ends sitting in the holes of a board that stays;
+a wire moved whole keeps its shape, and one stretched by one end keeps its bends. Drags
+preview live and record a single undo step when the pointer comes up.
+
+The **controller** (`ui/bench/controller.svelte.ts`) turns pointer, touch and keyboard
+input into those commands (place, move, turn, wire, bend, paste, nudge, pan and zoom).
+The **renderer** (`ui/bench/render.ts`) draws the mat, boards, parts, wires, notes and
+overlays onto one canvas each frame it is asked for, using pixel-art sprites
+(`ui/bench/sprites.ts`) painted once per part type and properties into offscreen
+canvases at 8 art pixels per hole, redrawn when the theme changes.
+
+The circuit is autosaved to IndexedDB (`ui/state/persist.ts`) a second after each change
+and when the tab is hidden. **My circuits** keeps named saves in the same store. A share
+link carries the whole circuit as compressed JSON in the URL (`ui/state/share.ts`), and
+everything that comes back in, from links, files or saves, is checked and repaired by
+`normalizeCircuit` before it is used.
+
 ## Testing
 
-- **Unit tests** (Vitest) cover the palette (every theme keeps text readable, the colour
-  code stays distinct), the pixel font, settings sanitising and routing.
+- **Unit tests** (Vitest) cover the engine (units, circuits, netlists, DC and transient
+  solutions, the runner), the palette (every theme keeps text readable, the colour code
+  stays distinct), the pixel font, settings sanitising, routing, and the editor: undo and
+  redo with merging, the bench's move rules, turning, wire paths, pasting, hit testing,
+  the camera, share links and the starter circuits (the first circuit lights its LED at
+  about 15 mA).
 - **End-to-end tests** (Playwright) boot the app, check the start menu and that settings
   survive a reload.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on

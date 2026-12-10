@@ -48,6 +48,19 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
   to Silicon Sandbox: build logic gates out of transistors.
 - **Chiptune sound effects, a CRT mode and palette themes.**
 
+## Controls
+
+| Do this                                 | How                                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Place a part                            | Drag it from the drawer, or click it (Enter on a keyboard)                               |
+| Run a wire                              | Drag from a hole or a loose leg; or click, click the mat for bends, click the end        |
+| Move, turn, delete                      | Drag; <kbd>R</kbd> (<kbd>Shift</kbd>+<kbd>R</kbd> the other way); <kbd>Delete</kbd>      |
+| Nudge                                   | Arrow keys (<kbd>Shift</kbd> for 5 holes)                                                |
+| Visit each part, change it              | <kbd>[</kbd> <kbd>]</kbd>, then <kbd>Enter</kbd> or double-click                         |
+| Copy, cut, paste, duplicate, select all | <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> / <kbd>D</kbd> / <kbd>A</kbd> |
+| Undo, redo, save                        | <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Y</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> |
+| Pan, zoom, fit                          | Drag the mat (or hold <kbd>Space</kbd>), scroll or pinch, <kbd>0</kbd>                   |
+
 ## Tech stack
 
 | Area            | Choice                                                             |
@@ -103,7 +116,7 @@ If you fork the project under a different repository name, change `base` in `vit
 
 - [x] Phase 1: scaffold, palette, boot screen, start menu, deployment
 - [x] Phase 2: analog engine (netlist compiler, MNA, DC operating point, transient, device models)
-- [ ] Phase 3: workbench editor (breadboards, parts drawer, wiring, inspector, undo/redo, save/share)
+- [x] Phase 3: workbench editor (breadboards, parts drawer, wiring, inspector, undo/redo, save/share)
 - [ ] Phase 4: power on (live simulation, current flow, voltage colours, interaction, rewind)
 - [ ] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)
 - [ ] Phase 6: instruments and chips (multimeter, oscilloscope, probes, function generator, 555, op-amp, regulator)

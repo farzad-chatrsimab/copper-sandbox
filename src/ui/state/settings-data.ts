@@ -23,6 +23,8 @@ export interface SettingsData {
   voltageColors: boolean;
   narration: boolean;
   minimap: boolean;
+  /** Show part labels (R1, LED1) on the bench. */
+  labels: boolean;
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   voltageColors: true,
   narration: false,
   minimap: true,
+  labels: true,
 };
 
 export const SETTINGS_KEY = 'copper-sandbox:settings:v1';
@@ -49,6 +52,7 @@ const BOOLEANS = [
   'voltageColors',
   'narration',
   'minimap',
+  'labels',
 ] as const;
 
 /** Merge untrusted stored data over the defaults, dropping anything malformed. */

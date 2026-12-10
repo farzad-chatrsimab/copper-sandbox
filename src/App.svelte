@@ -3,6 +3,7 @@
   import BootScreen from './ui/BootScreen.svelte';
   import PageShell from './ui/components/PageShell.svelte';
   import { router } from './ui/router.svelte';
+  import Sandbox from './ui/sandbox/Sandbox.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
   import StartMenu from './ui/StartMenu.svelte';
   import { settings } from './ui/state/settings.svelte';
@@ -27,9 +28,7 @@
 {:else if router.route.name === 'menu'}
   <StartMenu />
 {:else if router.route.name === 'sandbox'}
-  <PageShell title="Workbench" subtitle="Breadboards, parts and wires.">
-    <p>The workbench is being built. Come back soon to place parts, wire them and switch the power on!</p>
-  </PageShell>
+  <Sandbox />
 {:else if router.route.name === 'settings'}
   <PageShell title="Settings" subtitle="Saved in this browser.">
     <SettingsPanel />

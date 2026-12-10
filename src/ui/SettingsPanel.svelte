@@ -85,6 +85,10 @@
       <span>Show minimap</span>
     </label>
     <label class="row">
+      <input type="checkbox" bind:checked={settings.data.labels} />
+      <span>Show part labels (R1, LED1) on the bench</span>
+    </label>
+    <label class="row">
       <input type="checkbox" bind:checked={settings.data.narration} />
       <span>"What's happening?" narration while the power is on</span>
     </label>
