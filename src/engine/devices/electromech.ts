@@ -15,7 +15,7 @@ import {
   type StepInfo,
   type Strain,
 } from './device';
-import { CapElement, IndElement } from './elements';
+import { CapElement, IndElement, SAVED } from './elements';
 import { G_OPEN, R_CONTACT } from './passive';
 
 /**
@@ -25,6 +25,7 @@ import { G_OPEN, R_CONTACT } from './passive';
  * step (implicitly), so stiff starts and stalls stay stable.
  */
 export class Motor extends Device {
+  override nonlinear = true;
   private k = -1;
   omega = 0;
   angle = 0;
@@ -37,37 +38,55 @@ export class Motor extends Device {
     this.k = alloc.branch();
   }
 
-  private loadTorque(): number {
+  /** The most the load on the shaft can hold back (N·m). */
+  private brake(): number {
     const stall = (MOTOR.k * MOTOR.volts) / MOTOR.r;
-    return Math.min(1, Math.max(0, numProp(this.props, 'load', 0))) * stall * Math.tanh(this.omega);
+    return Math.min(1, Math.max(0, numProp(this.props, 'load', 0))) * stall;
   }
 
   override begin(info: StepInfo): void {
-    const { r, k, j, b } = MOTOR;
-    const tf = this.loadTorque();
-    if (this.damage) {
-      // Burnt windings: no current, no torque. The rotor coasts to a stop.
-      const d = 1 + (info.h * b) / j;
-      this.alpha = info.dc ? 0 : (this.omega - (info.h * tf) / j) / d;
-      this.beta = 0;
-      this.req = 1 / G_OPEN;
-      this.eeq = 0;
-      return;
+    const { k, j, b } = MOTOR;
+    const d = 1 + (info.h * b) / j;
+    this.alpha = info.dc ? 0 : (this.omega - (info.h * this.brake() * Math.tanh(this.omega)) / j) / d;
+    this.beta = (info.h * k) / j / d;
+    this.drive();
+  }
+
+  /**
+   * The speed is alpha + beta·i, and the motor pushes back against the current accordingly.
+   * (Unless its windings are burnt: no current, no torque, and the rotor coasts to a stop.)
+   */
+  private drive(): void {
+    if (this.damage) this.beta = 0;
+    this.req = this.damage ? 1 / G_OPEN : MOTOR.r + MOTOR.k * this.beta;
+    this.eeq = this.damage ? 0 : MOTOR.k * this.alpha;
+  }
+
+  /**
+   * Steady state around a guess at the current: the speed at which friction and the load take
+   * up all of the torque, b·ω + load·tanh(ω) = K·i. A load only ever holds the shaft back, so
+   * with too little current for it the motor stands (as good as) still.
+   */
+  private settle(i: number): void {
+    const { k, b } = MOTOR;
+    const brake = this.brake();
+    const torque = Math.abs(k * i);
+    let w = Math.max(0, (torque - brake) / b);
+    let slope = b + brake;
+    // Newton's method: the curve bends down, so from below this never overshoots.
+    for (let n = 0, more = 1; n < 60 && more > 1e-9 * (1 + w); n++) {
+      const t = Math.tanh(w);
+      slope = b + brake * (1 - t * t);
+      more = (torque - b * w - brake * t) / slope;
+      w += more;
     }
-    if (info.dc || info.h <= 0) {
-      // Steady state: b·ω = K·i − load.
-      this.alpha = -tf / b;
-      this.beta = k / b;
-    } else {
-      const d = 1 + (info.h * b) / j;
-      this.alpha = (this.omega - (info.h * tf) / j) / d;
-      this.beta = (info.h * k) / j / d;
-    }
-    this.req = r + k * this.beta;
-    this.eeq = k * this.alpha;
+    this.beta = k / slope;
+    this.alpha = Math.sign(i) * w - this.beta * i;
+    this.drive();
   }
 
   stamp(s: Stamp): void {
+    if (s.info.dc && !this.damage) this.settle(s.x[this.k]!);
     s.branch(this.k, this.nodes[0]!, this.nodes[1]!, this.req, this.eeq);
   }
 
@@ -256,16 +275,14 @@ export class Relay extends Device {
   }
 
   protected override save(): number[] {
-    return [this.coil.i, this.coil.v, this.cp.v, this.cp.i, this.energized ? 1 : 0, this.timer];
+    return [this.energized ? 1 : 0, this.timer, ...this.coil.save(), ...this.cp.save()];
   }
 
   protected override load(d: number[]): void {
-    this.coil.i = d[0] ?? 0;
-    this.coil.v = d[1] ?? 0;
-    this.cp.v = d[2] ?? 0;
-    this.cp.i = d[3] ?? 0;
-    this.energized = d[4] === 1;
-    this.timer = d[5] ?? 0;
+    this.energized = d[0] === 1;
+    this.timer = d[1] ?? 0;
+    this.coil.load(d.slice(2, 2 + SAVED));
+    this.cp.load(d.slice(2 + SAVED));
   }
 
   protected override readouts(x: Float64Array): Readouts {

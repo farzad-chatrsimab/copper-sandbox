@@ -29,7 +29,7 @@ import {
   type StepInfo,
   type Strain,
 } from './device';
-import { CapElement, Junction } from './elements';
+import { CapElement, Junction, SAVED } from './elements';
 import { G_OPEN, R_MELTED } from './passive';
 import type { Gauge } from './wear';
 
@@ -211,6 +211,8 @@ class Spikes {
   private pulse = 0;
   /** Seconds since current last forced its way through. */
   private quiet = 1;
+  /** Heat being made at the last accepted point (W). */
+  private watts = 0;
   /** Highest voltage of the latest spike (V). */
   volts = 0;
 
@@ -228,19 +230,19 @@ class Spikes {
     const on = amps > 1e-3;
     const began = on && this.quiet > 1e-3;
     this.recent.step(on ? 1e3 : 0, on ? 1 : h);
-    if (!on) {
-      this.quiet += h;
-      return { began, tooMuch: false };
-    }
     if (began) {
       this.pulse = 0;
       this.volts = 0;
     }
-    this.quiet = 0;
-    this.volts = Math.max(this.volts, volts);
-    this.pulse += amps * volts * h;
+    this.quiet = on ? 0 : this.quiet + h;
+    if (on) this.volts = Math.max(this.volts, volts);
+    // The current falls all the while: what counts is the middle of the step, not its end.
+    const watts = on ? amps * volts : 0;
+    const joules = ((this.watts + watts) / 2) * h;
+    this.watts = watts;
+    this.pulse += joules;
     if (this.rated !== undefined) return { began, tooMuch: this.pulse > this.rated };
-    this.worn += amps * volts * h;
+    this.worn += joules;
     return { began, tooMuch: this.worn > SPIKE_BUDGET };
   }
 
@@ -259,7 +261,7 @@ class Spikes {
   }
 
   save(): number[] {
-    return [this.worn, this.pulse, this.quiet, this.volts];
+    return [this.worn, this.pulse, this.quiet, this.volts, this.watts];
   }
 
   load(d: number[]): void {
@@ -267,6 +269,7 @@ class Spikes {
     this.pulse = d[1] ?? 0;
     this.quiet = d[2] ?? 1;
     this.volts = d[3] ?? 0;
+    this.watts = d[4] ?? 0;
   }
 }
 
@@ -308,7 +311,8 @@ export class Bjt extends Device {
     this.bf = m.bf;
     this.br = m.br;
     this.vcrit = VT * Math.log(VT / (Math.SQRT2 * m.is));
-    this.avalanche = new Junction({ is: 1e-20, n: 1, bv: 1.5 * m.vceo, ibv: 1e-3, nbv: 1 });
+    // Nothing gets through the other way: a transistor put in backwards is no diode.
+    this.avalanche = new Junction({ is: 0, n: 1, bv: 1.5 * m.vceo, ibv: 1e-3, nbv: 1 });
     this.ic = legNames.indexOf('C');
     this.ib = legNames.indexOf('B');
     this.ie = legNames.indexOf('E');
@@ -569,18 +573,24 @@ export class Mosfet extends Device {
     this.gate.begin(info);
   }
 
-  /** Drain current (N-sense, ≥ 0 for vds ≥ 0) and its slopes. */
+  /** How far a voltage is past the threshold, with a smooth start from 0. Returns [value, slope]. */
+  private past(v: number): [number, number] {
+    const u = (v - this.vth) / SUBTHRESHOLD;
+    return u > 40 ? [v - this.vth, 1] : [SUBTHRESHOLD * Math.log1p(Math.exp(u)), 1 / (1 + Math.exp(-u))];
+  }
+
+  /**
+   * Drain current (N-sense, for vds ≥ 0) and its slopes: what the source end of the channel
+   * lets in less what the drain end lets back. That is the square law, k·(vov·vds − vds²/2)
+   * and then k/2·vov², with a bend instead of a corner where the one becomes the other. The
+   * bend is what lets a drain that isn't connected yet settle somewhere.
+   */
   private ids(vgs: number, vds: number): [number, number, number] {
-    const u = (vgs - this.vth) / SUBTHRESHOLD;
-    const vov = u > 40 ? vgs - this.vth : SUBTHRESHOLD * Math.log1p(Math.exp(u));
-    const dvov = u > 40 ? 1 : 1 / (1 + Math.exp(-u));
+    const [s, ds] = this.past(vgs);
+    const [d, dd] = this.past(vgs - vds);
     const cl = 1 + this.lambda * vds;
-    if (vds < vov) {
-      const f = this.k * (vov * vds - (vds * vds) / 2);
-      return [f * cl, this.k * vds * cl * dvov, this.k * (vov - vds) * cl + f * this.lambda];
-    }
-    const f = (this.k / 2) * vov * vov;
-    return [f * cl, this.k * vov * cl * dvov, f * this.lambda];
+    const f = (this.k / 2) * (s - d) * (s + d);
+    return [f * cl, this.k * (s * ds - d * dd) * cl, this.k * d * dd * cl + f * this.lambda];
   }
 
   /** Conductance from drain to source of a broken one. */
@@ -733,16 +743,15 @@ export class Mosfet extends Device {
   }
 
   protected override save(): number[] {
-    return [this.vgs, this.vds, this.body.vd, this.gate.v, this.gate.i, ...this.spikes.save()];
+    return [this.vgs, this.vds, this.body.vd, ...this.gate.save(), ...this.spikes.save()];
   }
 
   protected override load(d: number[]): void {
     this.vgs = d[0] ?? 0;
     this.vds = d[1] ?? 0;
     this.body.vd = d[2] ?? 0;
-    this.gate.v = d[3] ?? 0;
-    this.gate.i = d[4] ?? 0;
-    this.spikes.load(d.slice(5));
+    this.gate.load(d.slice(3, 3 + SAVED));
+    this.spikes.load(d.slice(3 + SAVED));
   }
 
   protected override readouts(x: Float64Array): Readouts {

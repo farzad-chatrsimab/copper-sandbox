@@ -16,7 +16,7 @@ import {
   type StepInfo,
   type Strain,
 } from './device';
-import { CapElement, IndElement } from './elements';
+import { CapElement, IndElement, SAVED } from './elements';
 
 /** A closed switch contact: about 20 mΩ. */
 export const R_CONTACT = 0.02;
@@ -454,6 +454,10 @@ const V_REVERSE = 1;
 const OVER = 1.25;
 /** How gently it starts to leak (V). */
 const KNEE = 0.5;
+/** Resistance in series with every capacitor: its legs, foils and plates (Ω)… */
+const R_PLATES = 0.05;
+/** …and the liquid inside an electrolytic of 100 µF, going by a typical ESR meter's table (Ω). */
+const R_LIQUID = 0.7;
 
 /** Zero up to 0, then a smooth bend into a straight line. Returns [value, slope]. */
 function ramp(v: number): [number, number] {
@@ -495,6 +499,7 @@ export class Capacitor extends Device {
     const size = Math.min(50, Math.max(0.25, Math.sqrt(100e-6 / this.cap.c)));
     this.rReverse = 20 * size;
     this.rOver = 2 * size;
+    this.cap.r = this.wet ? R_LIQUID * size : R_PLATES;
     return true;
   }
 
@@ -539,14 +544,13 @@ export class Capacitor extends Device {
   }
 
   override readStates(x: Float64Array, out: Float64Array): void {
-    out[this.sv] = this.damage ? 0 : this.vab(x);
+    out[this.sv] = this.damage ? 0 : this.cap.inner(this.vab(x));
   }
 
   override accept(x: Float64Array, info: StepInfo): boolean {
     const v = this.vab(x);
     if (this.damage) {
-      this.cap.v = 0;
-      this.cap.i = 0;
+      this.cap.load([]);
       return this.warm(x, info);
     }
     this.cap.accept(v);
@@ -590,21 +594,25 @@ export class Capacitor extends Device {
 
   override heat(x: Float64Array): number {
     const v = this.vab(x);
-    return this.damage ? v * v * this.wreck() : v * this.leak(v)[0];
+    return this.damage ? v * v * this.wreck() : v * this.leak(v)[0] + this.cap.r * this.cap.current(v) ** 2;
+  }
+
+  /** Charging and emptying it warms it a little; what cooks it is current through broken-down oxide. */
+  protected override cooking(x: Float64Array): number {
+    const v = this.vab(x);
+    return this.damage ? this.heat(x) : v * this.leak(v)[0];
   }
 
   protected override renew(): void {
-    this.cap.v = 0;
-    this.cap.i = 0;
+    this.cap.load([]);
   }
 
   protected override save(): number[] {
-    return [this.cap.v, this.cap.i];
+    return this.cap.save();
   }
 
   protected override load(d: number[]): void {
-    this.cap.v = d[0] ?? 0;
-    this.cap.i = d[1] ?? 0;
+    this.cap.load(d);
   }
 
   protected override readouts(): Readouts {
@@ -695,19 +703,16 @@ export class Inductor extends Device {
   }
 
   protected override renew(): void {
-    this.coil.i = 0;
-    this.coil.v = 0;
+    this.load([]);
   }
 
   protected override save(): number[] {
-    return [this.coil.i, this.coil.v, this.cp.v, this.cp.i];
+    return [...this.coil.save(), ...this.cp.save()];
   }
 
   protected override load(d: number[]): void {
-    this.coil.i = d[0] ?? 0;
-    this.coil.v = d[1] ?? 0;
-    this.cp.v = d[2] ?? 0;
-    this.cp.i = d[3] ?? 0;
+    this.coil.load(d.slice(0, SAVED));
+    this.cp.load(d.slice(SAVED));
   }
 
   protected override readouts(x: Float64Array): Readouts {

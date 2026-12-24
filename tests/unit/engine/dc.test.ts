@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CircuitBuilder } from '../../../src/engine/builder';
-import { DIODES, LEDS, VT, ledDiode } from '../../../src/engine/parts/models';
+import { DIODES, LEDS, MOTOR, VT, ledDiode } from '../../../src/engine/parts/models';
+import type { Props } from '../../../src/engine/types';
 import { ideal, series, simulate } from './helpers';
 
 /** Solve V = I·R + Vd(I) for a diode in series with a resistor (bisection on I). */
@@ -136,6 +137,38 @@ describe('DC operating point', () => {
     expect(sim.legCurrent(q, 'C')).toBeLessThan(-0.0088);
   });
 
+  it('lets nothing through a transistor that is in backwards', () => {
+    for (const type of ['npn', 'pnp']) {
+      const b = new CircuitBuilder();
+      const bat = b.part('battery', 0, 0, ideal('aa2'));
+      const q = b.part(type, 20, 0);
+      // The base hangs loose. The other way round there is no path either: it is no diode.
+      const [plus, minus] = type === 'npn' ? ['E', 'C'] : ['C', 'E'];
+      b.connect(bat, '+', q, plus!).connect(q, minus!, bat, '-');
+      const sim = simulate(b);
+      expect(sim.dcOp()).toBe(true);
+      expect(Math.abs(sim.legCurrent(q, 'C'))).toBeLessThan(1e-9);
+    }
+  });
+
+  it('follows the square law of a MOSFET', () => {
+    // A 2N7000 (2.1 V, 0.07 A/V², 2 % per volt) with 6 V on its gate: 3.9 V past the threshold.
+    const amps = (kind: string) => {
+      const b = new CircuitBuilder();
+      const gate = b.part('battery', 0, 0, ideal('aa4'));
+      const drain = b.part('battery', 20, 0, ideal(kind));
+      const q = b.part('nmos', 40, 0, { model: '2N7000' });
+      b.connect(gate, '+', q, 'G').connect(gate, '-', q, 'S');
+      b.connect(drain, '+', q, 'D').connect(drain, '-', q, 'S');
+      const sim = simulate(b);
+      expect(sim.dcOp()).toBe(true);
+      return sim.legCurrent(q, 'D');
+    };
+    // 1.5 V across it: k·(vov·vds − vds²/2). 9 V, where the channel is pinched off: k/2·vov².
+    expect(amps('aa')).toBeCloseTo(0.07 * (3.9 * 1.5 - 1.5 ** 2 / 2) * 1.03, 6);
+    expect(amps('9v')).toBeCloseTo((0.07 / 2) * 3.9 ** 2 * 1.18, 6);
+  });
+
   it('turns a MOSFET on and off with its gate voltage', () => {
     for (const on of [true, false]) {
       const b = new CircuitBuilder();
@@ -228,5 +261,48 @@ describe('DC operating point', () => {
     b.part('led', 10, 0);
     const sim = simulate(b);
     expect(sim.dcOp()).toBe(true);
+  });
+});
+
+describe('a motor that has settled', () => {
+  const motor = (load: number, ohms = 0) => {
+    const { b, ids } = series(ideal(ohms ? '9v' : 'aa2'), [
+      ['motor', { load }, 'a', 'b'],
+      ...(ohms ? [['resistor', { ohms }, 'a', 'b'] as [string, Props, string, string]] : []),
+    ]);
+    const sim = simulate(b);
+    return { sim, amps: () => sim.legCurrent(ids[0]!, 'a'), speed: () => sim.readouts(ids[0]!).rpm! };
+  };
+
+  it('turns at the speed where friction and its load take up all its torque', () => {
+    // K·i = b·ω + load and V = r·i + K·ω, so i = (V + K·load/b) ÷ (r + K²/b).
+    const { r, k, b, volts } = MOTOR;
+    for (const share of [0, 0.2, 0.5, 0.8]) {
+      const load = (share * k * volts) / r;
+      const amps = (volts + (k * load) / b) / (r + k ** 2 / b);
+      const rpm = (((volts - r * amps) / k) * 60) / (2 * Math.PI);
+      const still = motor(share);
+      expect(still.sim.dcOp()).toBe(true);
+      expect(still.amps()).toBeCloseTo(amps, 4);
+      expect(still.speed()).toBeCloseTo(rpm, 0);
+      // The same as when it is left to run up to speed.
+      const run = motor(share);
+      run.sim.run(3);
+      expect(run.amps()).toBeCloseTo(amps, 3);
+      // Solving again from where it ended up makes no difference either.
+      expect(run.sim.dcOp()).toBe(true);
+      expect(run.amps()).toBeCloseTo(amps, 4);
+    }
+  });
+
+  it('stands still when the load is too much for it, and is never driven backwards by it', () => {
+    // 9 V over 330 Ω and the winding: far too little to move this load.
+    const m = motor(0.9, 330);
+    for (let again = 0; again < 3; again++) {
+      expect(m.sim.dcOp()).toBe(true);
+      expect(m.amps()).toBeCloseTo(9 / (330 + MOTOR.r), 5);
+      expect(m.speed()).toBeGreaterThan(0);
+      expect(m.speed()).toBeLessThan(1);
+    }
   });
 });

@@ -104,14 +104,20 @@ exactly the same as last time, the factorisation is reused.
 - **Nonlinear parts** are linearised and solved by Newton-Raphson, with SPICE's junction
   voltage limiting (`pnjlim`, `fetlim`, `limvds`) and exponentials that grow linearly
   past e^80 instead of overflowing. A tiny conductance (gmin) from every node to 0 V keeps
-  floating nets solvable.
+  floating nets solvable. A node whose currents already balance counts as solved, even if its
+  voltage still wanders a little: a leg that hangs on next to nothing can't be pinned down.
 - **DC operating point**: plain Newton first, then gmin stepping, then source stepping.
 - **Transient**: power-on starts from nothing (capacitors empty, coils still), like real
   life. Capacitors and inductors become companion models: trapezoidal rule normally,
   backward Euler for the first two steps after anything jumps (a switch, a fuse). The step size
   adapts to the local truncation error of every capacitor voltage and inductor current
   (estimated against a quadratic predictor), grows when nothing is happening and restarts
-  tiny after a jump, so a coil's kick when its current is cut is caught in detail.
+  tiny after a jump, so a coil's kick when its current is cut is caught in detail. The
+  trapezoidal rule can leave an echo that flips sign at every step; a capacitor or coil that
+  hears one takes a single backward Euler step, which ends it.
+- **Time always moves on**: steps that won't solve are cut shorter. If even the shortest one
+  doesn't settle the last answer is held, and after a few of those in a row the steps grow
+  again. A circuit the solver can't pin down gets rough for a moment instead of freezing.
 - **Slow physics** rides along each accepted step: how hot each part is, filament temperature
   (bulbs), fuse heating, battery charge, motor speed (solved implicitly with the armature
   current), relay armatures with their operate and release times.
@@ -121,13 +127,16 @@ exactly the same as last time, the factorisation is reused.
   whole state for rewinding.
 
 Device models in brief: diodes, Zeners and LEDs are Shockley junctions with series
-resistance and an exponential reverse breakdown (LED saturation currents are fitted so
-each colour has its rated forward voltage at 20 mA); bipolar transistors are Ebers-Moll
+resistance and an exponential reverse breakdown (LED saturation currents are fitted so each
+colour has its rated forward voltage at 20 mA); bipolar transistors are Ebers-Moll
 (transport form) with collector avalanche far above their rating; MOSFETs are square-law
-with a smooth (softplus) turn-on, a gate capacitance that holds charge when the gate
-floats, and an avalanching body diode; batteries have an EMF and internal resistance that
-both sag as they discharge; inductors have winding resistance and a little capacitance
-between turns, which bounds the flyback spike.
+with a smooth (softplus) turn-on and a bend instead of a corner where they saturate, a gate
+capacitance that holds charge when the gate floats, and an avalanching body diode; batteries
+have an EMF and internal resistance that both sag as they discharge; capacitors have a
+little resistance in series (more in an electrolytic, whose liquid conducts poorly);
+inductors have winding resistance and a little capacitance between turns, which bounds the
+flyback spike; the load on a motor's shaft is a brake, so it can stall the motor but never
+drive it.
 
 `sim/currents.ts` spreads leg currents along a net's metal (unit resistance per segment:
 exact along chains, sensible around loops), for drawing current flow in any view.

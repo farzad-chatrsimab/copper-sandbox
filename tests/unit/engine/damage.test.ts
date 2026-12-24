@@ -3,6 +3,7 @@ import { CircuitBuilder } from '../../../src/engine/builder';
 import { compileNetlist } from '../../../src/engine/netlist';
 import { damageOf, damageProps, type Damage } from '../../../src/engine/parts/damage';
 import { PART_DEFS } from '../../../src/engine/parts/defs';
+import { RELAYS } from '../../../src/engine/parts/models';
 import { Simulator } from '../../../src/engine/sim/simulator';
 import type { Props } from '../../../src/engine/types';
 import { ideal, series, simulate } from './helpers';
@@ -235,9 +236,8 @@ describe('damage', () => {
         clicks++;
       }
       expect(broke[0]).toMatchObject({ part: bare.q, damage: 'short', code: 'transistor-spiked' });
-      // The coil holds ½·0.1 H·(85 mA)² = 0.36 mJ each time, and 2 mJ is the end: six clicks.
-      expect(clicks).toBeGreaterThanOrEqual(5);
-      expect(clicks).toBeLessThanOrEqual(7);
+      // The coil holds ½·0.1 H·(85 mA)² = 0.36 mJ each time, and 2 mJ is the end.
+      expect(clicks).toBe(6);
 
       const safe = coilDriver('npn', '2N3904', true);
       for (let i = 0; i < 20; i++) expect(safe.click()).toEqual([]);
@@ -246,6 +246,15 @@ describe('damage', () => {
     it('built for it take the spikes', () => {
       const big = coilDriver('nmos', 'IRLZ44N', false);
       for (let i = 0; i < 20; i++) expect(big.click()).toEqual([]);
+      // What the coil held, a little more from the battery, a little less in the winding: with
+      // the current falling from I to 0 against 60.5 V, L·di/dt = 6 V − 60.5 V − R·i.
+      const { ohms, henries } = RELAYS['5v']!;
+      const [amps, volts] = [6 / (ohms + 0.6), 60.5];
+      const k = (volts - 6) / ohms;
+      const charge = (henries / ohms) * (amps - k * Math.log(1 + amps / k));
+      const spike = big.sim.strains().find((s) => s.strain.code === 'spikes')!.strain.facts;
+      expect(spike.volts).toBeCloseTo(volts, 0);
+      expect(spike.joules! / (volts * charge)).toBeCloseTo(1, 1);
     });
 
     it('get a hole in their gate from half as much again as their rating', () => {

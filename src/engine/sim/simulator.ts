@@ -42,6 +42,7 @@ export interface SimSnapshot {
   x: Float64Array;
   h: number;
   sinceJump: number;
+  stuck: number;
   histT: Float64Array;
   histS: Float64Array;
   histCount: number;
@@ -52,7 +53,7 @@ export interface SimStats {
   steps: number;
   rejected: number;
   iterations: number;
-  /** Steps where Newton-Raphson did not settle even at the smallest step. */
+  /** Steps no answer was found for, so that the one before was kept. */
   struggles: number;
   /** The last step size (s). */
   h: number;
@@ -85,6 +86,10 @@ const EULER_STEPS = 2;
 const H_INSTANT = 1e-6;
 const NEWTON_TRAN = 40;
 const NEWTON_DC = 150;
+/** Currents that balance to within this are as good as solved (A). */
+const BALANCED = 1e-12;
+/** Steps in a row the solver may fail to settle before time simply moves on without it. */
+const PATIENCE = 3;
 
 export class Simulator {
   readonly netlist: Netlist;
@@ -112,6 +117,8 @@ export class Simulator {
   // Time stepping.
   private h = H_RESTART;
   private sinceJump = 0;
+  /** Steps in a row that wouldn't settle, however small. */
+  private stuck = 0;
   private readonly stateKinds: ('v' | 'i')[] = [];
   private readonly states: Float64Array;
   private readonly histT = new Float64Array(3);
@@ -202,7 +209,7 @@ export class Simulator {
         if (!ok) continue;
         const b = x[k]!;
         const tol = 1e-4 * Math.max(Math.abs(a), Math.abs(b)) + (this.kinds[k] ? 1e-9 : 1e-6);
-        if (Math.abs(a - b) > tol) ok = false;
+        if (Math.abs(a - b) > tol) ok = this.kinds[k] === 0 && this.balanced(k, x, y);
       }
       [x, y] = [y, x];
       if (ok || !this.nonlinear) {
@@ -212,6 +219,18 @@ export class Simulator {
     }
     if (x !== this.xNew) this.xNew.set(x);
     return false;
+  }
+
+  /**
+   * Whether the currents at a node balanced already, before the guess moved from `x` to `y`.
+   * A node that hangs on next to nothing (a loose leg, a base that isn't connected) can't be
+   * pinned down to the last millivolt: rounding in the big currents around it moves it about.
+   */
+  private balanced(node: number, x: Float64Array, y: Float64Array): boolean {
+    const { A } = this.stamp;
+    let amps = 0;
+    for (let k = 0, i = node * this.size; k < this.size; k++, i++) amps += A[i]! * (y[k]! - x[k]!);
+    return Math.abs(amps) < BALANCED;
   }
 
   private singular(): void {
@@ -328,8 +347,9 @@ export class Simulator {
       info = { h, method: this.sinceJump < EULER_STEPS ? 'be' : 'tr', t: this.t + h, dc: false };
       for (const d of this.live) d.begin(info);
       this.xNew.set(this.x);
-      if (!this.newton(info, NEWTON_TRAN)) {
-        if (h > hmin * 1.5) {
+      if (this.newton(info, NEWTON_TRAN)) this.stuck = 0;
+      else {
+        if (h > hmin * 1.5 && this.stuck < PATIENCE) {
           h = Math.max(hmin, h / 8);
           atBreak = false;
           // Backward Euler is sturdier, but its error goes unchecked: just the one step.
@@ -337,10 +357,14 @@ export class Simulator {
           this.stats.rejected++;
           continue;
         }
-        // Even the smallest step won't settle: try harder, else hold the last answer.
-        this.stats.struggles++;
-        if (!this.gminStepping(info)) this.xNew.set(this.x);
-        this.struggling();
+        // Even the smallest step won't settle: try harder, else hold the last answer. When that
+        // keeps happening, the steps grow again: time must never stand still.
+        this.stuck++;
+        if (!this.gminStepping(info)) {
+          this.xNew.set(this.x);
+          this.stats.struggles++;
+          this.struggling();
+        }
       }
       ratio = info.method === 'tr' ? this.lteRatio(h) : 0;
       if (ratio > 1 && h > hmin * 1.5) {
@@ -594,6 +618,7 @@ export class Simulator {
       x: this.x.slice(),
       h: this.h,
       sinceJump: this.sinceJump,
+      stuck: this.stuck,
       histT: this.histT.slice(),
       histS: this.histS.slice(),
       histCount: this.histCount,
@@ -607,6 +632,7 @@ export class Simulator {
     this.x.set(s.x);
     this.h = s.h;
     this.sinceJump = s.sinceJump;
+    this.stuck = s.stuck;
     this.histT.set(s.histT);
     this.histS.set(s.histS);
     this.histCount = s.histCount;

@@ -84,46 +84,101 @@ export class Junction {
   }
 }
 
-/** A capacitor's companion model: for one step it is a conductance and a current source. */
-export class CapElement {
+/**
+ * What capacitors and coils have in common: they remember, so they need a rule to get from
+ * one moment to the next. That is the trapezoidal rule, which is accurate but has an echo:
+ * when something dies out much quicker than the steps can follow, the current of a capacitor
+ * (or the voltage of a coil) goes on swinging back and forth, turning round at every step.
+ * Nothing real is ever followed that coarsely. So when it turns round twice in a row, the
+ * next step is a backward Euler one, which ends it.
+ */
+abstract class Storage {
+  /** Steps in a row at which it turned round. */
+  protected turns = 0;
+
+  protected euler(info: StepInfo): boolean {
+    return info.method === 'be' || this.turns > 1;
+  }
+
+  protected listen(before: number, after: number): void {
+    this.turns = before * after < 0 ? this.turns + 1 : 0;
+  }
+
+  /** What it remembers, for rewinding. Nothing at all is how it comes out of the box. */
+  abstract save(): number[];
+  abstract load(d: number[]): void;
+}
+
+/** How many numbers a capacitor or a coil saves. */
+export const SAVED = 3;
+
+/**
+ * A capacitor's companion model: for one step it is a conductance and a current source.
+ *
+ * It can have a little resistance in series, as real ones do. That matters for more than
+ * looks: without it, a big capacitor over a tiny step conducts so well that whatever else
+ * its nodes are connected to is lost in rounding.
+ */
+export class CapElement extends Storage {
   c: number;
-  /** Voltage and current at the last accepted point. */
+  /** Resistance in series (Ω). */
+  r: number;
+  /** Voltage (on the capacitor itself, behind its resistance) and current at the last accepted point. */
   v = 0;
   i = 0;
   private geq = 0;
-  private ieq = 0;
+  /** The voltage at which no current would flow at the end of this step. */
+  private rest = 0;
 
-  constructor(c: number) {
+  constructor(c: number, r = 0) {
+    super();
     this.c = c;
+    this.r = r;
   }
 
   begin(info: StepInfo): void {
     if (info.dc || info.h <= 0) {
       this.geq = 0;
-      this.ieq = 0;
-    } else if (info.method === 'be') {
-      this.geq = this.c / info.h;
-      this.ieq = -this.geq * this.v;
-    } else {
-      this.geq = (2 * this.c) / info.h;
-      this.ieq = -this.geq * this.v - this.i;
+      this.rest = 0;
+      return;
     }
+    const euler = this.euler(info);
+    const req = info.h / ((euler ? 1 : 2) * this.c);
+    this.geq = 1 / (this.r + req);
+    this.rest = euler ? this.v : this.v + req * this.i;
   }
 
   stamp(s: Stamp, a: number, b: number): void {
     if (this.geq === 0) return;
     s.g(a, b, this.geq);
-    s.i(a, b, this.ieq);
+    s.i(a, b, -this.geq * this.rest);
   }
 
-  /** Current (a to b) for a voltage at the end of this step. */
+  /** Current (a to b) for a voltage across it at the end of this step. */
   current(v: number): number {
-    return this.geq === 0 ? 0 : this.geq * v + this.ieq;
+    return this.geq * (v - this.rest);
+  }
+
+  /** What that leaves on the capacitor itself: the voltage that can't jump. */
+  inner(v: number): number {
+    return v - this.r * this.current(v);
   }
 
   accept(v: number): void {
-    this.i = this.current(v);
-    this.v = v;
+    const i = this.current(v);
+    this.listen(this.i, i);
+    this.i = i;
+    this.v = v - this.r * i;
+  }
+
+  save(): number[] {
+    return [this.v, this.i, this.turns];
+  }
+
+  load(d: number[]): void {
+    this.v = d[0] ?? 0;
+    this.i = d[1] ?? 0;
+    this.turns = d[2] ?? 0;
   }
 }
 
@@ -131,7 +186,7 @@ export class CapElement {
  * An inductor (with the resistance of its winding) as a branch: v = L·di/dt + R·i.
  * The branch current is an unknown, so a perfect short at DC is no problem.
  */
-export class IndElement {
+export class IndElement extends Storage {
   l: number;
   r: number;
   k = -1;
@@ -141,6 +196,7 @@ export class IndElement {
   private eeq = 0;
 
   constructor(l: number, r: number) {
+    super();
     this.l = l;
     this.r = r;
   }
@@ -149,7 +205,7 @@ export class IndElement {
     if (info.dc || info.h <= 0) {
       this.req = this.r;
       this.eeq = 0;
-    } else if (info.method === 'be') {
+    } else if (this.euler(info)) {
       this.req = this.l / info.h + this.r;
       this.eeq = (-this.l / info.h) * this.i;
     } else {
@@ -163,7 +219,20 @@ export class IndElement {
   }
 
   accept(x: Float64Array, v: number): void {
-    this.i = x[this.k]!;
+    const i = x[this.k]!;
+    // The voltage that changes its current: without what its winding takes, 0 once it is steady.
+    this.listen(this.v - this.r * this.i, v - this.r * i);
+    this.i = i;
     this.v = v;
+  }
+
+  save(): number[] {
+    return [this.i, this.v, this.turns];
+  }
+
+  load(d: number[]): void {
+    this.i = d[0] ?? 0;
+    this.v = d[1] ?? 0;
+    this.turns = d[2] ?? 0;
   }
 }
