@@ -4,6 +4,7 @@
   import type { BenchController } from '../bench/controller.svelte';
   import { Flow, segments } from '../bench/live';
   import { render, type LiveDraw } from '../bench/render';
+  import { pace, Smoke, smoking } from '../bench/smoke';
   import { doc } from '../state/doc.svelte';
   import { problems } from '../state/problems.svelte';
   import { settings } from '../state/settings.svelte';
@@ -22,12 +23,15 @@
 
   /** Where the current dots are (carried from frame to frame). */
   const flow = new Flow();
+  /** Smoke in the air, and the flashes of parts that pop. */
+  const smoke = new Smoke();
   /** Real time since the bench was switched on (for blinks and wobbles). */
   let clock = 0;
   let lastTick = 0;
 
   /** The paths current takes in the latest frame. */
   const segs = $derived(sim.live ? segments(doc.scene, sim.live) : []);
+  const burning = $derived(sim.live ? smoking(doc.scene, sim.live) : []);
 
   function invalidate(): void {
     if (!raf && typeof requestAnimationFrame !== 'undefined') raf = requestAnimationFrame(frame);
@@ -42,6 +46,8 @@
       clock += dt;
       const animate = sim.running && !settings.reducedMotion;
       if (animate && settings.data.currentDots) flow.advance(segs, dt, settings.data.flow === 'electron');
+      if (animate) smoke.advance(burning, dt * pace(sim.speed));
+      else smoke.still(burning, !settings.reducedMotion);
       // Keep drawing while the circuit runs: the dots, the glows and the motors move.
       if (animate) invalidate();
     } else {
@@ -54,6 +60,7 @@
           frame: live,
           segments: segs,
           flow,
+          smoke,
           style: {
             volts: settings.data.voltageColors,
             dots: settings.data.currentDots,
@@ -108,7 +115,9 @@
   });
 
   $effect(() => {
-    if (!sim.powered) flow.clear();
+    if (sim.powered) return;
+    flow.clear();
+    smoke.clear();
   });
 
   // A circuit was loaded while the canvas is already showing: fit it.
@@ -130,11 +139,14 @@
     const wheel = (e: WheelEvent) => ctl.wheel(e);
     canvas.addEventListener('wheel', wheel, { passive: false });
     const offPalette = onPaletteChange(() => invalidate());
+    const pop = (part: string) => smoke.pop(part);
+    sim.onbreak.add(pop);
     window.addEventListener('resize', resize);
     return () => {
       ro.disconnect();
       canvas.removeEventListener('wheel', wheel);
       offPalette();
+      sim.onbreak.delete(pop);
       window.removeEventListener('resize', resize);
       if (raf) cancelAnimationFrame(raf);
       raf = 0;

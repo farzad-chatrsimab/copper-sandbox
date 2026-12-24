@@ -41,12 +41,7 @@
 </script>
 
 <section class="problems" aria-label="Problems">
-  <button
-    class="bar"
-    aria-expanded={problems.open}
-    onclick={() => (problems.open = !problems.open)}
-    disabled={!list.length}
-  >
+  <button class="bar" aria-expanded={problems.open} onclick={() => problems.toggle()} disabled={!list.length}>
     {#if errors + warnings}
       <span class="icon" class:error={errors > 0}><Icon name="warning" size={16} /></span>
       <span>
@@ -67,6 +62,7 @@
       <span class="muted">The wiring looks complete.</span>
     {/if}
   </button>
+  <p class="sr-only" aria-live="polite">{problems.news}</p>
   {#if problems.open && list.length}
     {#if broken.length > 1}
       <div class="all">

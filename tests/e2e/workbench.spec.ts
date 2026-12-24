@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { visit } from './helpers';
 
 test('the first circuit opens wired up, and parts can be added, undone and shared', async ({ page }) => {
   await page.goto('./#/sandbox?new=first');
@@ -41,14 +42,7 @@ test('switching the bench on lights the first LED with about 15 mA', async ({ pa
   await page.goto('./#/sandbox?new=first');
   await page.getByRole('button', { name: 'Power on' }).click();
   await expect(page.getByText('Running', { exact: true })).toBeVisible();
-  // Visit the parts with ] until the LED is in the inspector.
-  await page.getByRole('application', { name: /Workbench/ }).focus();
-  const label = page.getByRole('textbox', { name: 'Label' });
-  for (let i = 0; i < 6; i++) {
-    await page.keyboard.press(']');
-    if ((await label.count()) && (await label.inputValue()) === 'LED1') break;
-  }
-  await expect(label).toHaveValue('LED1');
+  await visit(page, 'LED1');
   await expect(page.getByRole('region', { name: 'Live readings' })).toContainText(/1[45]\.\d mA/);
   // P switches it off again.
   await page.getByRole('application', { name: /Workbench/ }).focus();

@@ -36,9 +36,10 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
   that runs is exactly the one you built.
 - **Watch it work.** Animated current (conventional or electron flow), wires coloured by voltage, glowing LEDs,
   spinning motors and buzzing speakers.
-- **Breaking things is a feature.** An LED with no resistor burns out, an overloaded resistor smokes, a reversed
-  electrolytic pops, a short drains the battery and blows the fuse. Every failure explains itself in plain language
-  and suggests a fix worked out from your circuit.
+- **Breaking things is a feature.** An LED with no resistor burns out, an overloaded resistor glows and smokes, a
+  reversed electrolytic pops, a short drains the battery and blows the fuse. Every failure explains itself in plain
+  language and suggests a fix worked out from your circuit: _"7.1 V ÷ 20 mA = 355 Ω, and 390 Ω is the next size up."_
+  Most fixes are one click, while the circuit keeps running. Rewind to before it happened and the part is whole again.
 - **Measure everything:** a multimeter that behaves like a real one (mistakes included), an oscilloscope, probes and
   live readouts of voltage, current and power on any part.
 - **Three ways to look:** the breadboard, the schematic, and what the charges are actually doing, plus close-ups of
@@ -62,6 +63,7 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 | Pan, zoom, fit                              | Drag the mat (or hold <kbd>Space</kbd>), scroll or pinch, <kbd>0</kbd>                   |
 | Power on and off, pause, step, step back    | <kbd>P</kbd>, <kbd>K</kbd>, <kbd>.</kbd>, <kbd>,</kbd>                                   |
 | Work a button, switch or knob while powered | Press and hold, click, or drag up and down (Shift-drag moves it)                         |
+| Find out why a part broke, and replace it   | **Why?** in the message, the Problems bar under the bench, or double-click the part      |
 
 ## Tech stack
 
@@ -120,7 +122,7 @@ If you fork the project under a different repository name, change `base` in `vit
 - [x] Phase 2: analog engine (netlist compiler, MNA, DC operating point, transient, device models)
 - [x] Phase 3: workbench editor (breadboards, parts drawer, wiring, inspector, undo/redo, save/share)
 - [x] Phase 4: power on (live simulation, current flow, voltage colours, interaction, rewind)
-- [ ] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)
+- [x] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)
 - [ ] Phase 6: instruments and chips (multimeter, oscilloscope, probes, function generator, 555, op-amp, regulator)
 - [ ] Phase 7: views (schematic, charges, part close-ups)
 - [ ] Phase 8: learning layers and polish (Field Guide, scenarios, challenges, narration, discoveries)

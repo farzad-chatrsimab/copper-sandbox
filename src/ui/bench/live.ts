@@ -1,20 +1,30 @@
 /**
  * What a powered circuit looks like on the bench: voltages as colours under the metal
  * (wires and the strips inside the breadboard), current as dots moving along wires, strips
- * and through parts, glowing LEDs and bulbs, spinning motors, singing buzzers, held buttons
- * and pulled-in relays.
+ * and through parts, glowing LEDs and bulbs, spinning motors, singing buzzers, held buttons,
+ * pulled-in relays, and parts that get too hot (their smoke is in smoke.ts).
  *
  * Everything is worked out from a {@link LiveFrame}; only the dots' positions carry over
  * from frame to frame ({@link Flow}).
  */
-import { CurrentSolver, rotate, type Netlist, type PartInstance, type Pt, type SimFrame } from '../../engine';
+import {
+  CurrentSolver,
+  damageOf,
+  PART_DEFS,
+  rotate,
+  type Netlist,
+  type PartInstance,
+  type Pt,
+  type SimFrame,
+} from '../../engine';
+import { heatSpec } from '../../engine/parts/heat';
 import { LEDS } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
 import { color, VOLT_NEGATIVE, VOLT_RAMP } from '../../styles/tokens';
 import { LOD_BLOCKS, type Camera } from './camera';
 import type { Scene } from './scene';
 
-const { VOID, BONE, AMBER, SKY, LIME, INK } = SLOT;
+const { VOID, BONE, AMBER, SKY, LIME, INK, BRICK, COPPER } = SLOT;
 
 /** One frame from the simulation, with what is needed to draw it. */
 export interface LiveFrame {
@@ -278,6 +288,19 @@ function onPart(part: PartInstance, dx: number, dy: number): Pt {
   return [part.x + rx, part.y + ry];
 }
 
+/** The middle of a part's body: where it glows and smokes. */
+export function heartOf(part: PartInstance): Pt {
+  const b = PART_DEFS[part.type]?.body(part.props) ?? { x: 0, y: 0, w: 1, h: 1 };
+  // The outline includes the legs, which stick out at the bottom.
+  return onPart(part, b.x + b.w / 2, b.y + b.h * 0.45);
+}
+
+/** How badly a part is overheating: 0 up to the hottest it is made for, 1 where it breaks. */
+export function overheat(part: PartInstance, celsius: number | undefined): number {
+  const spec = celsius === undefined ? null : heatSpec(part.type, part.props);
+  return spec ? Math.min(1, Math.max(0, (celsius! - spec.max) / (spec.fail - spec.max))) : 0;
+}
+
 function glow(
   ctx: CanvasRenderingContext2D,
   cam: Camera,
@@ -320,8 +343,14 @@ export function drawLiveParts(
     const shape = scene.byId.get(p.id);
     if (!shape) continue;
     const part = shape.part;
-    if (part.props.dead) continue;
     const r = frame.readouts[p.id] ?? {};
+    const hot = overheat(part, r.celsius);
+    if (hot > 0) {
+      const at = heartOf(part);
+      glow(ctx, cam, at, 1.5 + hot, BRICK, 0.2 + 0.45 * hot);
+      glow(ctx, cam, at, 0.9, COPPER, 0.6 * hot);
+    }
+    if (damageOf(part.type, part.props)) continue;
     switch (p.type) {
       case 'led': {
         const b = ledBrightness(frame.i[p.legBase] ?? 0);
@@ -397,7 +426,7 @@ export function drawLiveParts(
         const h = Math.max(2, cam.zoom * 0.18);
         ctx.fillStyle = color(INK);
         ctx.fillRect(s.x, s.y, w, h);
-        ctx.fillStyle = color(style.clock % 1 < 0.5 ? SLOT.BRICK : AMBER);
+        ctx.fillStyle = color(style.clock % 1 < 0.5 ? BRICK : AMBER);
         ctx.fillRect(s.x, s.y, Math.max(1, w * Math.max(0, soc) * 4), h);
         break;
       }

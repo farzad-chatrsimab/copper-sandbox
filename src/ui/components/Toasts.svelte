@@ -12,7 +12,7 @@
       <span>{t.text}</span>
       {#if t.action}
         <button
-          class="act"
+          class="btn btn-sm act"
           onclick={() => {
             t.action?.run();
             toasts.dismiss(t.id);
@@ -32,7 +32,8 @@
   .toasts {
     position: fixed;
     left: 50%;
-    bottom: 44px;
+    /* Clear of the status line and the Problems bar at the bottom of the workbench. */
+    bottom: 76px;
     transform: translateX(-50%);
     display: flex;
     flex-direction: column;
@@ -66,8 +67,6 @@
   }
   .act {
     margin-left: auto;
-    padding: 2px 8px;
-    font-size: 16px;
   }
   .x {
     background: none;

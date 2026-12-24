@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { emptyBench, firstCircuit } from '../../../src/circuits/starters';
-import { CircuitBuilder, compileNetlist, legsOf, type Circuit, type Pt } from '../../../src/engine';
+import {
+  CircuitBuilder,
+  compileNetlist,
+  legsOf,
+  type Circuit,
+  type PartInstance,
+  type Props,
+  type Pt,
+} from '../../../src/engine';
 import { Simulator } from '../../../src/engine/sim/simulator';
 import { Camera, nearestStep, ZOOM_STEPS } from '../../../src/ui/bench/camera';
 import {
+  changedParts,
   moveSet,
   pasteItems,
   pickItems,
@@ -16,8 +25,10 @@ import { describePoint, Scene } from '../../../src/ui/bench/scene';
 import {
   AddItems,
   ChangeItems,
+  cloneItems,
   clonePart,
   History,
+  placeItems,
   RemoveItems,
   RenameCircuit,
 } from '../../../src/ui/state/commands';
@@ -117,6 +128,108 @@ describe('history', () => {
     h.undo(c);
     expect(c.parts).toHaveLength(n);
     expect(c.name).toBe('My circuit');
+  });
+});
+
+describe('editing a circuit that changes by itself', () => {
+  /** What the simulation does behind the editor's back: a part burns out, a switch flips. */
+  const happens = (c: Circuit, id: string, props: Props) => {
+    part(c, id).props = { ...part(c, id).props, ...props };
+  };
+  const change = (c: Circuit, id: string, to: Partial<PartInstance>, key: string | null = null) =>
+    new ChangeItems(
+      'Change',
+      pickItems(c, { parts: [id] }),
+      { parts: [{ ...clonePart(part(c, id)), ...to }], wires: [], notes: [] },
+      key,
+    );
+  const setOhms = (c: Circuit, id: string, ohms: number, key: string | null = null) =>
+    change(c, id, { props: { ...part(c, id).props, ohms } }, key);
+
+  it('undoing a move does not mend a part that burned out since', () => {
+    const { c, loose } = bench();
+    const h = new History();
+    h.run(c, change(c, loose, { x: 41 }));
+    happens(c, loose, { dead: 'burnt' });
+    h.undo(c);
+    expect(part(c, loose)).toMatchObject({ x: 40, props: { dead: 'burnt' } });
+    h.redo(c);
+    expect(part(c, loose)).toMatchObject({ x: 41, props: { dead: 'burnt' } });
+  });
+
+  it('undoing a new value does not burn a part again that was replaced since', () => {
+    const { c, loose } = bench();
+    const h = new History();
+    happens(c, loose, { ohms: 100, dead: 'burnt' });
+    h.run(c, setOhms(c, loose, 220));
+    happens(c, loose, { dead: '' });
+    h.undo(c);
+    expect(part(c, loose).props).toMatchObject({ ohms: 100, dead: '' });
+  });
+
+  it('replacing a part can be undone and redone', () => {
+    const { c, loose } = bench();
+    const h = new History();
+    happens(c, loose, { ohms: 10, dead: 'burnt' });
+    const fix = changedParts(c, [{ part: loose, props: { ohms: 390 } }])!;
+    h.run(c, new ChangeItems('Fix', fix.before, fix.after));
+    expect(part(c, loose).props).toMatchObject({ ohms: 390, dead: '' });
+    h.undo(c);
+    expect(part(c, loose).props).toMatchObject({ ohms: 10, dead: 'burnt' });
+    h.redo(c);
+    expect(part(c, loose).props).toMatchObject({ ohms: 390, dead: '' });
+  });
+
+  it('a part that burns while its value is typed in stays burnt through undo', () => {
+    const { c, loose } = bench();
+    const h = new History();
+    happens(c, loose, { ohms: 470 });
+    h.run(c, setOhms(c, loose, 1, 'ohms'), 0);
+    happens(c, loose, { dead: 'burnt' });
+    h.run(c, setOhms(c, loose, 10, 'ohms'), 100);
+    expect(part(c, loose).props).toMatchObject({ ohms: 10, dead: 'burnt' });
+    h.undo(c);
+    expect(h.undoLabel).toBeNull();
+    expect(part(c, loose).props).toMatchObject({ ohms: 470, dead: 'burnt' });
+    h.redo(c);
+    expect(part(c, loose).props).toMatchObject({ ohms: 10, dead: 'burnt' });
+  });
+
+  it('dragging moves a part and nothing else, also when it burns in mid-drag', () => {
+    const { c, loose } = bench();
+    const start = cloneItems(pickItems(c, { parts: [loose] }));
+    happens(c, loose, { dead: 'burnt' });
+    placeItems(c, { ...start, parts: [{ ...start.parts[0]!, x: 45, rot: 1 }] });
+    expect(part(c, loose)).toMatchObject({ x: 45, rot: 1, props: { dead: 'burnt' } });
+    // Escape puts it back where it was, still burnt.
+    placeItems(c, start);
+    expect(part(c, loose)).toMatchObject({ x: 40, rot: 0, props: { dead: 'burnt' } });
+  });
+
+  it('parts that come back through undo or redo are the way they were when they left', () => {
+    const { c, loose } = bench();
+    const h = new History();
+    const added = { ...clonePart(part(c, loose)), id: 'p99', x: 60 };
+    h.run(c, new AddItems('Place resistor', { parts: [added], wires: [], notes: [] }));
+    happens(c, 'p99', { dead: 'burnt' });
+    h.undo(c);
+    h.redo(c);
+    expect(part(c, 'p99').props.dead).toBe('burnt');
+
+    const remove = new RemoveItems('Delete', c, { parts: [loose] });
+    happens(c, loose, { dead: 'burnt' });
+    h.run(c, remove);
+    h.undo(c);
+    expect(part(c, loose).props.dead).toBe('burnt');
+  });
+
+  it('a copy of a broken part is a new part, and works', () => {
+    const { c, loose, inBoard } = bench();
+    happens(c, loose, { ohms: 33, dead: 'burnt' });
+    const copy = pasteItems(c, pickItems(c, { parts: [loose, inBoard] }), 0, 10);
+    expect(copy.parts.map((p) => p.props.dead || 'fine')).toEqual(['fine', 'fine']);
+    expect(copy.parts.some((p) => p.props.ohms === 33)).toBe(true);
+    expect(part(c, loose).props.dead).toBe('burnt');
   });
 });
 

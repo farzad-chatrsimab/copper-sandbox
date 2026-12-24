@@ -39,15 +39,16 @@ Before opening a pull request, please make sure `npm run lint`, `npm run check`,
 
 ## Where things live
 
-| Folder          | Contents                                                                  |
-| --------------- | ------------------------------------------------------------------------- |
-| `src/engine/`   | Pure TypeScript simulation: netlist compiler, solver, device models       |
-| `src/ui/board/` | The bench canvas: geometry, sprites, renderer, camera, pointer controller |
-| `src/ui/`       | Svelte 5 components (menus, drawer, inspector, instruments, panels…)      |
-| `src/content/`  | Field Guide entries, scenarios and challenges (plain data)                |
-| `src/audio/`    | Web Audio chiptune sound effects                                          |
-| `src/styles/`   | The 16-colour palette, themes and design tokens                           |
-| `docs/`         | Architecture and engine notes                                             |
+| Folder                 | Contents                                                                  |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `src/engine/`          | Pure TypeScript simulation: netlist compiler, solver, device models       |
+| `src/engine/diagnose/` | Why things break and what would help: the words, and the search for a fix |
+| `src/ui/bench/`        | The bench canvas: geometry, sprites, renderer, camera, pointer controller |
+| `src/ui/`              | Svelte 5 components (menus, drawer, inspector, instruments, panels…)      |
+| `src/content/`         | Field Guide entries, scenarios and challenges (plain data)                |
+| `src/audio/`           | Web Audio chiptune sound effects                                          |
+| `src/styles/`          | The 16-colour palette, themes and design tokens                           |
+| `docs/`                | Architecture and engine notes                                             |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how a bench turns into a running circuit.
 
@@ -55,9 +56,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how a bench turns into a ru
 
 1. Define it in `src/engine/parts/` (legs, properties, ratings, docs) and give it a device model that stamps
    itself into the circuit matrix.
-2. Draw its sprite using palette slots only.
-3. Add a Field Guide entry (a plain explanation, an analogy and "Under the hood").
-4. Add unit tests for its behaviour in `tests/unit/engine/`, checked against a hand calculation.
+2. Let it break the way the real one does. Say how it heats up and what it can stand in
+   `src/engine/parts/heat.ts`, with the datasheet, and explain what went wrong (and a way out) in
+   `src/engine/diagnose/explain.ts`.
+3. Draw its sprite using palette slots only, whole and broken.
+4. Add a Field Guide entry (a plain explanation, an analogy and "Under the hood").
+5. Add unit tests for its behaviour in `tests/unit/engine/`, checked against a hand calculation.
 
 ## Commit messages
 

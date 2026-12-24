@@ -2,7 +2,7 @@
   import type { FixAction } from '../../engine';
   import type { BenchController } from '../bench/controller.svelte';
   import Icon from '../components/Icon.svelte';
-  import { timeText } from '../describe';
+  import { keepUnits, timeText } from '../describe';
   import { canFix, type Problem } from '../problems';
   import { doc } from '../state/doc.svelte';
 
@@ -36,8 +36,8 @@
     <b>{d.title}</b>
     {#if d.time !== undefined}<small class="mono">at {timeText(d.time)}</small>{/if}
   </span>
-  <span>{d.detail}</span>
-  {#if d.fix}<span class="fix">Try: {d.fix}</span>{/if}
+  <span>{keepUnits(d.detail)}</span>
+  {#if d.fix}<span class="fix">Try: {keepUnits(d.fix)}</span>{/if}
 {/snippet}
 
 <div class="card {d.severity}">
@@ -118,5 +118,11 @@
     flex-wrap: wrap;
     gap: 6px;
     padding: 2px 8px 8px;
+  }
+  /* "Change R1 to 390 Ω and replace LED1" takes two lines in the inspector. */
+  .actions .btn {
+    padding-block: 4px;
+    text-align: left;
+    line-height: 1.15;
   }
 </style>

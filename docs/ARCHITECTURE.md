@@ -26,6 +26,7 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/ui/components/`       | Shared pieces: icons, pixel art, modal, toasts, page shell, hero art |
 | `src/ui/state/`            | App state: settings, toasts, the open circuit, undo, saves, links    |
 | `src/engine/`              | The analog engine: circuit format, compiler, solver, device models   |
+| `src/engine/diagnose/`     | Why things break, and fixes worked out from the circuit              |
 | `src/ui/bench/`            | The bench: camera, scene and hit tests, edits, sprites, renderer     |
 | `src/ui/sandbox/`          | The workbench screen: canvas, drawer, inspector, top bar, dialogs    |
 | `src/circuits/`            | Ready-made circuits (the first circuit, the empty bench)             |
@@ -42,8 +43,9 @@ red) and writes them as CSS variables; the canvas reads the very same slots thro
 `color()`, so switching theme re-skins the page and the bench together.
 
 Pixelify Sans and VT323 have no Greek letters, so a small `Pixel Symbols` face borrows Ω, Δ
-and π from Press Start 2P (`src/styles/global.css`). The on-board pixel font has its own Ω
-and µ glyphs.
+and π from Press Start 2P (`src/styles/global.css`). A 5 in Pixelify Sans looks just like an
+S, so running text takes its digits from VT323 in the same way. The on-board pixel font has
+its own Ω and µ glyphs.
 
 ## Screens and routing
 
@@ -106,13 +108,13 @@ exactly the same as last time, the factorisation is reused.
 - **DC operating point**: plain Newton first, then gmin stepping, then source stepping.
 - **Transient**: power-on starts from nothing (capacitors empty, coils still), like real
   life. Capacitors and inductors become companion models: trapezoidal rule normally,
-  backward Euler for the first step after anything jumps (a switch, a fuse). The step size
+  backward Euler for the first two steps after anything jumps (a switch, a fuse). The step size
   adapts to the local truncation error of every capacitor voltage and inductor current
   (estimated against a quadratic predictor), grows when nothing is happening and restarts
   tiny after a jump, so a coil's kick when its current is cut is caught in detail.
-- **Slow physics** rides along each accepted step: filament temperature (bulbs), fuse
-  heating, battery charge, motor speed (solved implicitly with the armature current), relay
-  armatures with their operate and release times.
+- **Slow physics** rides along each accepted step: how hot each part is, filament temperature
+  (bulbs), fuse heating, battery charge, motor speed (solved implicitly with the armature
+  current), relay armatures with their operate and release times.
 - **Determinism**: no wall clock and no `Math.random` in the engine. `run(dt)` never cuts a
   step short to land on a frame: the overshoot is taken off the next call, so the steps
   and the answers are the same however time is chopped into frames. Snapshots capture the
@@ -130,6 +132,47 @@ between turns, which bounds the flyback spike.
 `sim/currents.ts` spreads leg currents along a net's metal (unit resistance per segment:
 exact along chains, sensible around loops), for drawing current flow in any view.
 
+### Heat and damage
+
+Every part that minds heat is one lump of it (`devices/wear.ts`): each watt makes it so many
+degrees hotter than the room once it has settled, and it gets there with one time constant.
+`parts/heat.ts` holds those numbers, from datasheets, with three temperatures: the hottest the
+part is made for, where it starts to smoke, and where it breaks. So a gross overload kills a
+part at once and a mild one takes its time, without a rule for either.
+
+Heat isn't the only way to go. An electrolytic the wrong way round leaks, boils and pops, the
+kick of a coil wears a transistor out, too many volts punch a hole in a MOSFET's gate, a
+filament or fuse wire melts. Each device decides that for itself and calls `fail()`, which
+reports what happened as a code with numbers (`led-burnt`, 1.2 A), never as words.
+
+What is broken is a property of the part (`dead: 'burnt' | 'short' | 'popped' | 'gate'`, or
+`blown` for a fuse; see `parts/damage.ts`), so damage is saved, shared and drawn like anything
+else about it, and a melted diode really is a short circuit in the next solution. Replacing a
+part clears the mark.
+
+### Explaining what went wrong
+
+`diagnose/` turns those codes and numbers into an explanation: what happened, why, and what
+would help.
+
+- **`explain.ts`** has one function per kind of trouble, used both for parts that broke and for
+  parts that are still suffering.
+- **`whatif.ts`** tries fixes out. The simulator keeps the whole circuit as it was at the step
+  that broke the part (`Moment`); a `Scene` is a copy of it with that part in working order,
+  and a `Trial` changes something (a resistor's value, a part turned round, an extra resistor)
+  and solves again. `Case.resistor()` searches for the value that brings the trouble down to
+  its limit, then takes the next standard size up that can stand its own heat, with knobs and
+  light sensors at their worst settings.
+- So the numbers in a fix belong to this circuit: they were measured in it or tried out on the
+  copy. Remedies that need new wiring (a diode across a coil, a Zener at a gate) are the
+  standard ones. A fix is a sentence, with the sum in it where there is one, and usually data
+  as well (`FixAction`: change these parts, or fetch this one from the drawer), so the
+  workbench can offer it as a button.
+- **`monitor.ts`** watches parts that are being pushed too hard. Devices report strains with a
+  ratio (1 = right at the limit); a warning starts just above it and stops just below, so it
+  doesn't flicker, waits for a blinking part to be on before it measures, and has to prove
+  itself again after an edit.
+
 ### The runner
 
 `session/runner.ts` owns the simulator: it advances simulated time against the real clock
@@ -140,17 +183,26 @@ frame (so a blinking LED's brightness is its average), and per-part readouts. It
 Web Worker (`worker.ts`) or on the main thread (`host.ts`, used by tests), behind the
 typed protocol in `protocol.ts`.
 
+When a part breaks, the runner sends the explanation along with the properties to write back
+to the circuit, and rewinding past that moment sends the properties that make it whole again.
+Edits travel the other way at the same time, so each breakage has a number and every circuit
+the workbench sends says which one it has seen: an edit that was already on its way can't
+bring a burnt LED back to life.
+
 ## The workbench editor
 
 The open circuit lives in `ui/state/doc.svelte.ts`. It is plain data (`$state.raw`)
 changed in place only through **commands** (`ui/state/commands.ts`): add, remove and
 change items, rename. Every command can revert itself, so `History` gives undo and redo;
 quick edits with the same merge key (arrow-key nudges, typing a value) become one step.
+A running circuit changes parts by itself (a switch is flipped, an LED burns out), also in the
+middle of a drag or between an edit and its undo. So an edit only writes the properties it is
+about: undoing a move puts a part back where it was, and leaves it as burnt as it is.
 Each change bumps a version number, which rebuilds the **scene** (`ui/bench/scene.ts`)
 lazily: part shapes, breadboard holes and strips, legs and wire ends by point, and the
 hit test (`pick`) that decides what is under the pointer, in priority order (wire ends,
 bends, loose legs, wires, parts, holes, boards, notes). After a short pause the circuit is
-compiled again and its static checks fill the Problems panel and the warning badges.
+compiled again and its static checks go to the Problems panel.
 
 Connections come only from positions, exactly as on a real bench: two legs or wire ends
 on one point touch, and holes in one breadboard strip are joined underneath. So moving
@@ -195,6 +247,17 @@ The bench draws a frame in layers (`ui/bench/live.ts`):
 - **Parts** show what they are doing: LEDs and bulbs glow with their current and
   temperature, motors spin at their real speed, buzzers ripple (and sound), held buttons
   sink, relays light up when they pull in.
+- **Trouble** shows too: a part past its limit glows red, then smokes, and goes with a flash
+  (`ui/bench/smoke.ts`). How much it smokes comes from its temperature; the puffs are
+  decoration. They stand still while the circuit is paused, and with reduced motion there is
+  just a small still plume.
+
+**Problems** (`ui/problems.ts`) are one list for the panel, the badges on the bench and the
+inspector: why parts broke, what is being pushed too hard right now, and what the static
+checks found, worst first. An explanation belongs to a part for as long as the part is
+broken, so it goes when the part is replaced or time is rewound, and comes back when that is
+undone. The buttons on each card carry out its fix as an ordinary edit with one undo step,
+without stopping the circuit.
 
 While powered, buttons, switches and knobs work by hand on the bench (press and hold,
 click, drag or scroll); those changes are kept with the circuit but are not undo steps.
@@ -204,14 +267,17 @@ restarts from zero, and rewinds through the last minute along a timeline of snap
 ## Testing
 
 - **Unit tests** (Vitest) cover the engine (units, circuits, netlists, DC and transient
-  solutions, the runner), the palette (every theme keeps text readable, the colour code
-  stays distinct), the pixel font, settings sanitising, routing, and the editor: undo and
-  redo with merging, the bench's move rules, turning, wire paths, pasting, hit testing,
+  solutions, the runner), heat and damage (when parts break, and that they survive what they
+  are rated for), the diagnostics (suggested fixes are carried out and have to work), the
+  palette (every theme keeps text readable, the colour code stays distinct), the pixel font,
+  settings sanitising, routing, and the editor: undo and redo with merging, also in a circuit
+  that changes by itself, the bench's move rules, turning, wire paths, pasting, hit testing,
   the camera, share links and the starter circuits (the first circuit lights its LED at
-  about 15 mA), and the live view (voltage colours, the same current all the way round a
-  series loop, current direction, dot motion, LED brightness).
+  about 15 mA), the live view (voltage colours, the same current all the way round a
+  series loop, current direction, dot motion, LED brightness), smoke, and the problem list.
 - **End-to-end tests** (Playwright) boot the app, check the start menu and that settings
   survive a reload, build and undo on the workbench, open a share link, keep the circuit
-  across a reload, and switch the bench on to read the LED's current from the worker.
+  across a reload, switch the bench on to read the LED's current from the worker, and burn
+  that LED: read why, carry out the fix, replace it after a reload, and rewind to before it.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.

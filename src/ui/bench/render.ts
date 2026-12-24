@@ -23,6 +23,7 @@ import {
   type Segment,
 } from './live';
 import type { Scene } from './scene';
+import { drawSmoke, type Smoke } from './smoke';
 import { AP, blockColor, lighter, partSprite, type Sprite } from './sprites';
 
 const { VOID, INK, SLATE, STEEL, FOG, BONE, MAT, GRID, LIME, AMBER, COPPER, BRICK } = SLOT;
@@ -74,6 +75,7 @@ export interface LiveDraw {
   frame: LiveFrame;
   segments: Segment[];
   flow: Flow;
+  smoke: Smoke;
   style: LiveStyle;
 }
 
@@ -137,6 +139,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
   if (live) {
     if (live.style.dots) drawDots(ctx, cam, live.segments, live.flow, live.style.electrons);
     drawLiveParts(ctx, cam, scene, live.frame, live.style);
+    drawSmoke(ctx, cam, scene, live.smoke);
   }
 
   if (!blocks) {

@@ -13,6 +13,14 @@
     hint?: string;
   }
 
+  /**
+   * Less current than a multimeter can show (amps) counts as none at all, and so does the
+   * heat it makes (watts): an open switch or a burnt LED still lets a few nanoamps through.
+   */
+  const NO_AMPS = 1e-7;
+  const NO_WATTS = 1e-6;
+  const showAmps = (a: number) => formatSI(Math.abs(a) < NO_AMPS ? 0 : Math.abs(a), 'A');
+
   /** How each reading a part reports is named and shown. */
   const READOUTS: Record<string, { label: string; show: (v: number) => string } | null> = {
     amps: null, // shown as the current through it
@@ -57,8 +65,8 @@
       const amps = sim.legCurrent(part.id, 0) ?? 0;
       out.push({
         label: 'Current through',
-        value: formatSI(Math.abs(amps), 'A'),
-        hint: Math.abs(amps) < 1e-9 ? 'None' : `In at the ${legName(amps > 0 ? 0 : 1)}`,
+        value: showAmps(amps),
+        ...(Math.abs(amps) < NO_AMPS ? {} : { hint: `In at the ${legName(amps > 0 ? 0 : 1)}` }),
       });
     } else {
       legs.forEach((_, j) => {
@@ -67,7 +75,7 @@
         out.push({
           label: legs[j]!.label.split(' (')[0]!,
           value:
-            `${v === null ? '–' : formatSI(v, 'V')} · ${formatSI(Math.abs(amps), 'A')} ${Math.abs(amps) < 1e-9 ? '' : amps > 0 ? 'in' : 'out'}`.trim(),
+            `${v === null ? '–' : formatSI(v, 'V')} · ${showAmps(amps)} ${Math.abs(amps) < NO_AMPS ? '' : amps > 0 ? 'in' : 'out'}`.trim(),
         });
       });
     }
@@ -77,7 +85,7 @@
       if (spec) out.push({ label: spec.label, value: spec.show(v) });
     }
     const watts = sim.power(part.id);
-    if (watts !== null && Math.abs(watts) > 1e-9)
+    if (watts !== null && Math.abs(watts) > NO_WATTS)
       out.push({ label: 'Heat', value: formatSI(Math.abs(watts), 'W') });
     return out;
   });

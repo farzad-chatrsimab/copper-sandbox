@@ -19,10 +19,12 @@ class Toasts {
   list = $state<Toast[]>([]);
   private next = 1;
 
-  show(text: string, kind: ToastKind = 'info', ms = 3500, action?: ToastAction): void {
+  /** Returns its id, to take it away early. */
+  show(text: string, kind: ToastKind = 'info', ms = 3500, action?: ToastAction): number {
     const t: Toast = { id: this.next++, text, kind, ...(action ? { action } : {}) };
     this.list = [...this.list.slice(-3), t];
     setTimeout(() => this.dismiss(t.id), ms);
+    return t.id;
   }
 
   dismiss(id: number): void {

@@ -228,6 +228,12 @@ const spanOf = (props: Props, d: number) => Math.max(1, Math.round(num(props.spa
 type Axis = (c: number) => number;
 type DrawFn = (p: Painter, X: Axis, Y: Axis, props: Props) => void;
 
+/**
+ * It looks burnt. A MOSFET whose gate was punctured doesn't: that takes a spark too small to
+ * see, and from the outside it looks as good as new.
+ */
+const burnt = (props: Props) => !!props.dead && props.dead !== 'gate';
+
 /** Soot and scorch marks over a part that burned. */
 function scorch(p: Painter, x0: number, y0: number, w: number, h: number, inside: Inside): void {
   for (let y = 0; y < h; y++) {
@@ -318,7 +324,15 @@ const drawInductor: DrawFn = (p, X, Y, props) => {
   p.hlead(X(0) - 1, X(span) + 1, Y(0));
   const { x0, y0, L } = axialBox(X, Y, span, 22, 8);
   const shape = roundRect(L, 8, 2);
-  p.blob(x0, y0, L, 8, shape, COPPER);
+  const dead = !!props.dead;
+  p.blob(x0, y0, L, 8, shape, dead ? SLATE : COPPER);
+  if (dead) {
+    scorch(p, x0, y0, L, 8, shape);
+    // One winding came loose.
+    p.rect(x0 + Math.floor(L / 2), y0 - 2, 1, 3, COPPER);
+    p.rect(x0 + Math.floor(L / 2) + 1, y0 - 3, 3, 1, COPPER);
+    return;
+  }
   // The windings: every other column a shade darker.
   p.inner(x0, y0, L, 8, shape, BROWN, (x, y) => x % 2 === 1 && y > 1 && y < 6);
   p.inner(x0, y0, L, 8, shape, AMBER, (x, y) => x % 2 === 0 && y === 2);
@@ -468,7 +482,7 @@ const drawTo92: DrawFn = (p, X, Y, props) => {
   const x0 = X(1) - w / 2;
   const y0 = Y(0) - 6 - h;
   const shape = roundRect(w, h, 5, 1);
-  const dead = !!props.dead;
+  const dead = burnt(props);
   p.blob(x0, y0, w, h, shape, dead ? SLATE : INK, VOID);
   // A lighter rim so the black body reads on a dark mat.
   p.inner(x0, y0, w, h, shape, SLATE, (_x, y) => y === 1);
@@ -490,7 +504,7 @@ const drawTo220: DrawFn = (p, X, Y, props) => {
   // The black body.
   const bodyY = Y(0) - 27;
   const shape = roundRect(w - 2, 20, 1);
-  const dead = !!props.dead;
+  const dead = burnt(props);
   p.blob(x0 + 1, bodyY, w - 2, 20, shape, dead ? SLATE : INK);
   p.inner(x0 + 1, bodyY, w - 2, 20, shape, SLATE, (_x, y) => y === 1);
   if (dead) {
@@ -564,7 +578,8 @@ const drawPot: DrawFn = (p, X, Y, props) => {
   const w = X(2) + 5 - x0;
   const h = 21;
   const y0 = Y(0) - 5 - h;
-  p.box(x0, y0, w, h, SKY, 2);
+  p.box(x0, y0, w, h, props.dead ? SLATE : SKY, 2);
+  if (props.dead) scorch(p, x0, y0, w, h, roundRect(w, h, 2));
   // The knob, with its slot showing how far it is turned.
   const d = 16;
   const kx = X(1) - d / 2;
@@ -636,6 +651,8 @@ const drawRelay: DrawFn = (p, X, Y, props) => {
   const w = X(4) + 4 - x0;
   const h = Y(3) + 4 - y0;
   p.box(x0, y0, w, h, props.dead ? SLATE : SKY, 2);
+  // The coil is in the left half, and that is where it burns.
+  if (props.dead) scorch(p, x0, y0, w, h, (x, y) => x > 1 && x < w / 2 && y > 1 && y < h - 2);
   for (const [cx, cy] of [
     [0, 0],
     [2, 0],
@@ -656,6 +673,7 @@ const drawBuzzer: DrawFn = (p, X, Y, props) => {
   const x0 = X(1.5) - w / 2;
   const y0 = Y(0) - 5 - h;
   p.box(x0, y0, w, h, props.dead ? SLATE : INK, 4, VOID);
+  if (props.dead) scorch(p, x0, y0, w, h, roundRect(w, h, 4));
   p.blob(X(1.5) - 10, y0 + 2, 20, 10, ellipse(20, 10), SLATE);
   p.blob(X(1.5) - 2, y0 + 5, 4, 4, ellipse(4, 4), VOID, VOID);
   p.text('+', X(0) - 1, y0 + h - 8, BONE);
@@ -670,6 +688,7 @@ const drawSpeaker: DrawFn = (p, X, Y, props) => {
   p.blob(x0, y0, d, d, ellipse(d, d), STEEL);
   const cone = ellipse(d - 6, d - 6);
   p.blob(x0 + 3, y0 + 3, d - 6, d - 6, cone, props.dead ? SLATE : BROWN, SLATE);
+  if (props.dead) scorch(p, x0 + 3, y0 + 3, d - 6, d - 6, cone);
   // Rings on the paper cone and the dust cap.
   const ring = (r: number) => {
     const c = d / 2;
@@ -683,7 +702,7 @@ const drawSpeaker: DrawFn = (p, X, Y, props) => {
   p.blob(X(1) - 6, y0 + d / 2 - 6, 12, 12, ellipse(12, 12), INK);
 };
 
-const drawLdr: DrawFn = (p, X, Y) => {
+const drawLdr: DrawFn = (p, X, Y, props) => {
   p.hlead(X(0) - 1, X(2) + 1, Y(0) - 3);
   legs(p, X, Y, [0, 2], Y(0) - 3);
   const w = 22;
@@ -691,7 +710,11 @@ const drawLdr: DrawFn = (p, X, Y) => {
   const x0 = X(1) - w / 2;
   const y0 = Y(0) - 4 - h;
   const shape = ellipse(w, h);
-  p.blob(x0, y0, w, h, shape, BONE, STEEL);
+  p.blob(x0, y0, w, h, shape, props.dead ? SLATE : BONE, STEEL);
+  if (props.dead) {
+    scorch(p, x0, y0, w, h, shape);
+    return;
+  }
   // The light-sensitive track snakes between two electrodes.
   p.inner(x0, y0, w, h, shape, FOG, (x) => x < 4 || x >= w - 4);
   for (let y = 3; y < h - 3; y += 2) {

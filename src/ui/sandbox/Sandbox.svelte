@@ -114,17 +114,11 @@
     saveTimer = setTimeout(() => void flush(), 1000);
   });
 
-  /** Something broke: say so, and offer to explain. */
-  function broke(part: string, why: Diagnostic): void {
-    toast(why.title, why.severity === 'error' ? 'error' : 'warn', 6000, {
-      label: 'Why?',
-      run: () => {
-        problems.explain(part);
-        doc.selectIds({ parts: [part] });
-        ctl.focusParts([part], false);
-      },
+  const broke = (part: string, why: Diagnostic) =>
+    problems.announce(part, why, (id) => {
+      doc.selectIds({ parts: [id] });
+      ctl.focusParts([id], false);
     });
-  }
 
   onMount(() => {
     sim.start();

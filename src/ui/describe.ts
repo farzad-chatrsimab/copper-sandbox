@@ -51,10 +51,15 @@ export function partValue(part: PartInstance): string {
 
 /** A moment in the life of the circuit: "40 ms", "5.4 s", "2 min 3.5 s". */
 export function timeText(seconds: number): string {
-  if (seconds < 60) return formatSI(seconds, 's', 3);
-  const m = Math.floor(seconds / 60);
-  return `${m} min ${(seconds - m * 60).toFixed(1)} s`;
+  const tenths = Math.round(seconds * 10);
+  if (tenths < 600) return formatSI(seconds, 's', 3);
+  const m = Math.floor(tenths / 600);
+  return `${m} min ${((tenths - m * 600) / 10).toFixed(1)} s`;
 }
+
+/** Keep numbers and their units on the same line: "390 Ω", not "390" and then "Ω". */
+export const keepUnits = (text: string): string =>
+  text.replace(/([\d¼½]) (?=(?:[pnµmkMG]?(?:Ω|V|A|W|F|H|J|s|Hz|lx)|°C|%)(?!\w))/g, '$1\u00a0');
 
 /** "R1: Resistor, 220 Ω". */
 export function partTitle(part: PartInstance, label: string): string {

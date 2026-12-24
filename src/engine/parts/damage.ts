@@ -37,7 +37,7 @@ export function damageText(type: string, damage: Damage): string {
     case 'popped':
       return 'It burst its vent and dried out: no current gets through any more.';
     case 'gate':
-      return "Its gate is punctured, so it can't switch on any more.";
+      return "Its gate is punctured, so it can't switch on any more. From the outside you can't tell.";
     case 'burnt':
       return type === 'fuse'
         ? 'Its wire has melted: no current gets through any more.'
