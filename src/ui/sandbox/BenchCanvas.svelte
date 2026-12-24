@@ -5,6 +5,7 @@
   import { Flow, segments } from '../bench/live';
   import { render, type LiveDraw } from '../bench/render';
   import { doc } from '../state/doc.svelte';
+  import { problems } from '../state/problems.svelte';
   import { settings } from '../state/settings.svelte';
   import { sim } from '../state/sim.svelte';
 
@@ -27,19 +28,6 @@
 
   /** The paths current takes in the latest frame. */
   const segs = $derived(sim.live ? segments(doc.scene, sim.live) : []);
-
-  /** Parts with problems get a badge: red for errors, amber for warnings. */
-  const badges = $derived.by(() => {
-    const map = new Map<string, 'error' | 'warning'>();
-    for (const d of [...doc.diagnostics, ...sim.runtime, ...sim.damage]) {
-      if (d.severity === 'info') continue;
-      for (const id of d.parts ?? []) {
-        if (d.severity === 'error') map.set(id, 'error');
-        else if (!map.has(id)) map.set(id, 'warning');
-      }
-    }
-    return map;
-  });
 
   function invalidate(): void {
     if (!raf && typeof requestAnimationFrame !== 'undefined') raf = requestAnimationFrame(frame);
@@ -82,7 +70,7 @@
       dpr,
       selection: doc.selection,
       overlay: ctl.overlay,
-      badges,
+      badges: problems.badges,
       labels: settings.data.labels,
       minimap: settings.data.minimap,
       live: liveDraw,
@@ -107,7 +95,7 @@
   $effect(() => {
     void doc.version;
     void doc.selection;
-    void badges;
+    void problems.badges;
     void settings.data.minimap;
     void settings.data.labels;
     void settings.data.theme;

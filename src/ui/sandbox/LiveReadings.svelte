@@ -25,6 +25,8 @@
     emf: { label: 'Voltage inside', show: (v) => formatSI(v, 'V') },
     kelvin: { label: 'Filament', show: (v) => `${Math.round(v - 273.15).toLocaleString()} °C` },
     glow: { label: 'Glow', show: (v) => `${Math.round(v * 100)} %` },
+    celsius: { label: 'Temperature', show: (v) => `${Math.round(v)} °C` },
+    smoke: null, // you see it on the bench
     heat: { label: 'Fuse heat', show: (v) => `${Math.round(Math.min(1, v) * 100)} % of melting` },
     blown: { label: 'Blown', show: (v) => (v ? 'Yes' : 'No') },
     energized: { label: 'Coil pulled in', show: (v) => (v ? 'Yes: the contacts switched' : 'No') },

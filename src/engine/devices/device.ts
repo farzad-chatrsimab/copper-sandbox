@@ -8,7 +8,11 @@
  * Nonlinear devices are linearised around the latest guess; Newton-Raphson repeats until
  * the guesses stop moving.
  */
-import type { Diagnostic, Props } from '../types';
+import { damageOf, damageProps, type Damage } from '../parts/damage';
+import { heatLimit, heatSpec, ROOM } from '../parts/heat';
+import type { Moment } from '../sim/simulator';
+import type { Props } from '../types';
+import { Gauge, Thermal } from './wear';
 
 export type Method = 'be' | 'tr';
 
@@ -112,10 +116,44 @@ export interface Alloc {
   state(kind: 'v' | 'i'): number;
 }
 
+/** Sounds a part can make. */
+export type PartSound = 'pop' | 'sizzle' | 'zap' | 'relay' | 'click';
+
+/** The numbers behind something that happened: volts, amps, watts… */
+export type Facts = Record<string, number>;
+
+/**
+ * Something wrong with a part, in numbers. Devices only say what happened; the words (and a
+ * way out) come from ../diagnose.
+ */
+export interface Fault {
+  /** What went wrong: `led-burnt`, `fuse-blown`… */
+  code: string;
+  facts: Facts;
+}
+
+/** A part being pushed too hard (or used the wrong way) right now. */
+export interface Strain extends Fault {
+  /** 1 = right at what it can take. */
+  ratio: number;
+  /** Whether it is happening at this very moment (a blinking LED is off half the time). */
+  now: boolean;
+}
+
 export type DeviceEvent =
-  | { kind: 'sound'; part: string; name: 'pop' | 'sizzle' | 'zap' | 'relay' | 'click' }
-  /** The part changed for good (a fuse blew): write these props back to the circuit. */
-  | { kind: 'damage'; part: string; props: Props; diagnostic: Diagnostic };
+  | { kind: 'sound'; part: string; name: PartSound }
+  /** The part broke. */
+  | ({
+      kind: 'damage';
+      part: string;
+      damage: Damage;
+      /** Write these properties back to the circuit: the part is broken for good. */
+      props: Props;
+      /** Simulation time (s). */
+      time: number;
+      /** The whole circuit at that moment, to work out what would have helped. */
+      moment?: Moment;
+    } & Fault);
 
 export interface DeviceContext {
   id: string;
@@ -130,6 +168,12 @@ export interface DeviceContext {
 /** Readings shown on the part and in the inspector: temperature, speed, charge… */
 export type Readouts = Record<string, number>;
 
+/** How broken parts are written down in saved state. */
+const DAMAGE_CODES: (Damage | '')[] = ['', 'burnt', 'short', 'popped', 'gate'];
+
+/** How a part was broken ('' if it wasn't) when this snapshot of it was taken. */
+export const damageIn = (snapshot: number[]): Damage | '' => DAMAGE_CODES[snapshot[0] ?? 0] ?? '';
+
 export abstract class Device {
   readonly id: string;
   readonly label: string;
@@ -139,6 +183,11 @@ export abstract class Device {
   protected emit: (e: DeviceEvent) => void;
   /** Linearised each iteration: needs Newton-Raphson. */
   nonlinear = false;
+  /** How it is broken ('' while it works). */
+  damage: Damage | '';
+  /** How warm it is (null for parts that don't mind, or keep their own temperature). */
+  readonly thermal: Thermal | null;
+  private readonly gauges: Gauge[] = [];
 
   constructor(ctx: DeviceContext) {
     this.id = ctx.id;
@@ -147,6 +196,9 @@ export abstract class Device {
     this.nodes = ctx.nodes;
     this.props = ctx.props;
     this.emit = ctx.emit;
+    this.damage = damageOf(ctx.type, ctx.props);
+    const spec = heatSpec(ctx.type, ctx.props);
+    this.thermal = spec && new Thermal(spec);
   }
 
   /** Ask for branch rows, internal nodes and error-controlled states. */
@@ -162,8 +214,8 @@ export abstract class Device {
   readStates(_x: Float64Array, _out: Float64Array): void {}
 
   /** The step was accepted: commit state. Return true when the device jumped (a fuse blew). */
-  accept(_x: Float64Array, _info: StepInfo): boolean {
-    return false;
+  accept(x: Float64Array, info: StepInfo): boolean {
+    return this.warm(x, info);
   }
 
   /** Current flowing into each leg (amps), written at `out[o + leg]`. */
@@ -184,23 +236,175 @@ export abstract class Device {
     return Infinity;
   }
 
-  /** Apply new properties while running. Return false when the circuit must be rebuilt. */
-  setProps(_props: Props): boolean {
+  /** Take on new properties while running. Return false when the circuit must be rebuilt. */
+  protected apply(_props: Props): boolean {
     return false;
+  }
+
+  /** Apply new properties while running. False when the circuit must be rebuilt instead. */
+  setProps(props: Props): boolean {
+    if (!this.apply(props)) return false;
+    this.props = props;
+    const damage = damageOf(this.type, props);
+    const replaced = this.damage !== '' && damage === '';
+    this.damage = damage;
+    if (this.thermal) this.thermal.spec = heatSpec(this.type, props) ?? this.thermal.spec;
+    if (replaced) this.fresh();
+    return true;
   }
 
   /** A momentary input: 1 = pressed, 0 = released. */
   input(_value: number): void {}
 
-  /** Everything needed to rewind or carry this device across a rebuild. */
-  save(): number[] {
+  // ------------------------------------------------------------ heat and damage
+
+  /** The heat that decides how hot the part gets (W): usually all of it. */
+  protected cooking(x: Float64Array): number {
+    return this.heat(x);
+  }
+
+  /** Heat right now against what the part can get rid of for good (1 = only just coping). */
+  heatLoad(x: Float64Array): number {
+    return this.thermal ? this.cooking(x) / heatLimit(this.thermal.spec) : 0;
+  }
+
+  /** Let the part warm up or cool down over an accepted step. True when that broke it. */
+  protected warm(x: Float64Array, info: StepInfo): boolean {
+    const th = this.thermal;
+    if (!th || info.h <= 0) return false;
+    const clear = th.smoke === 0;
+    const gone = th.step(this.cooking(x), info.h, this.damage !== '');
+    if (gone) {
+      this.overheated(x, info.t);
+      return true;
+    }
+    if (clear && th.smoke > 0) this.sound('sizzle');
+    return false;
+  }
+
+  /** It got hotter than it can take: by default it burns through. */
+  protected overheated(x: Float64Array, t: number): void {
+    this.fail('burnt', `${this.type}-burnt`, this.facts(x), t);
+  }
+
+  /** The numbers most explanations start from: volts across it, amps through it, heat. */
+  protected facts(x: Float64Array): Facts {
+    const legs = new Float64Array(this.nodes.length);
+    this.legCurrents(x, legs, 0);
+    return {
+      volts: Math.abs(this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!)),
+      amps: Math.abs(legs[0]!),
+      watts: Math.max(0, this.heat(x)),
+    };
+  }
+
+  /** Break the part, now and for good (until somebody replaces it). */
+  protected fail(damage: Damage, code: string, facts: Facts, t: number, sound: PartSound = 'pop'): void {
+    this.damage = damage;
+    if (this.thermal) this.thermal.puff = 1;
+    this.sound(sound);
+    const props = damageProps(this.type, damage);
+    this.emit({ kind: 'damage', part: this.id, damage, props, code, facts, time: t });
+  }
+
+  protected sound(name: PartSound): void {
+    this.emit({ kind: 'sound', part: this.id, name });
+  }
+
+  /** A slow-moving reading, saved and rewound with the part. */
+  protected gauge(rise: number, fall: number): Gauge {
+    const g = new Gauge(rise, fall);
+    this.gauges.push(g);
+    return g;
+  }
+
+  /**
+   * The circuit was changed: how hard it was being pushed before may not mean anything now.
+   * (Readings for warnings only. What it has been through stays with it.)
+   */
+  recheck(): void {
+    this.thermal?.recheck();
+    for (const g of this.gauges) g.recheck();
+  }
+
+  /** The ways it is being pushed too hard, near its limits or not (see {@link Strain.ratio}). */
+  strains(x: Float64Array): Strain[] {
+    const th = this.thermal;
+    if (!th || this.damage) return [];
+    return [
+      {
+        code: 'overheating',
+        ratio: th.ratio,
+        // Still hot is not enough: it may well be cooling down.
+        now: th.watts > heatLimit(th.spec),
+        facts: {
+          ...this.facts(x),
+          watts: th.watts,
+          celsius: th.celsius,
+          // Where it is heading if this goes on.
+          settles: ROOM + th.spec.rth * th.watts,
+        },
+      },
+    ];
+  }
+
+  // ------------------------------------------------------------ state
+
+  /** This model's own state, for rewinding and carrying across a rebuild. */
+  protected save(): number[] {
     return [];
   }
 
-  load(_data: number[]): void {}
+  protected load(_data: number[]): void {}
 
-  readouts(_x: Float64Array): Readouts {
+  /** Back to how it comes out of the box (after being replaced). */
+  protected renew(): void {}
+
+  private fresh(): void {
+    this.thermal?.renew();
+    for (const g of this.gauges) g.value = 0;
+    this.renew();
+  }
+
+  /** Everything about the part that running changed: damage, warmth, and its own state. */
+  snapshot(): number[] {
+    return [
+      DAMAGE_CODES.indexOf(this.damage),
+      ...(this.thermal ?? NO_HEAT).save(),
+      ...this.gauges.map((g) => g.value),
+      ...this.save(),
+    ];
+  }
+
+  /**
+   * Go back to a snapshot. `rewind`: the same circuit at another moment, so a part that
+   * broke since then is whole again. Otherwise the state is being carried into a new
+   * version of the circuit, whose word counts: a part that was broken and now isn't has
+   * been replaced, and starts out fresh.
+   */
+  restore(data: number[], rewind: boolean): void {
+    const damage = damageIn(data);
+    if (rewind) this.damage = damage;
+    else if (damage && !this.damage) return this.fresh();
+    const g0 = 1 + NO_HEAT.save().length;
+    this.thermal?.load(data.slice(1, g0));
+    this.gauges.forEach((g, i) => (g.value = data[g0 + i] ?? 0));
+    this.load(data.slice(g0 + this.gauges.length));
+  }
+
+  /** This model's own readings. */
+  protected readouts(_x: Float64Array): Readouts {
     return {};
+  }
+
+  /** Every reading: the model's own, its temperature and its smoke. */
+  read(x: Float64Array): Readouts {
+    const out = this.readouts(x);
+    const th = this.thermal;
+    if (!th) return out;
+    out.celsius = th.celsius;
+    if (th.smoke > 0) out.smoke = th.smoke;
+    return out;
   }
 
   /** Voltage of a node in a solution. */
@@ -208,6 +412,9 @@ export abstract class Device {
     return node >= 0 ? x[node]! : 0;
   }
 }
+
+/** Stands in for the temperature of parts that have none, so every snapshot looks alike. */
+const NO_HEAT = new Thermal({ rth: 0, tau: 1, max: 1, smoke: 1, fail: 2 });
 
 // ------------------------------------------------------------------ numerical helpers
 

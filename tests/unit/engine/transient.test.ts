@@ -145,6 +145,15 @@ describe('transient analysis', () => {
     expect(sim.legCurrent(ids[0]!, 'a')).toBeGreaterThan(10 * free);
   });
 
+  it('lets the current of a capacitor straight across a battery die away', () => {
+    // The jump at power-on must not echo back and forth in the trapezoidal rule.
+    const { b, ids } = series(ideal(), [['capacitor', { farads: 1e-7 }, 'a', 'b']]);
+    const sim = simulate(b);
+    sim.run(0.01);
+    expect(sim.legVoltage(ids[0]!, 'a') - sim.legVoltage(ids[0]!, 'b')).toBeCloseTo(9, 9);
+    expect(Math.abs(sim.legCurrent(ids[0]!, 'a'))).toBeLessThan(1e-9);
+  });
+
   it('gives a cold bulb an inrush of current', () => {
     const { b, ids } = series(ideal('aa4'), [['bulb', { kind: '6v' }, 'a', 'b']]);
     const sim = simulate(b);
@@ -179,11 +188,30 @@ describe('transient analysis', () => {
 
     const fine = series({ kind: '9v' }, [
       ['fuse', { amps: 0.5 }, 'a', 'b'],
-      ['resistor', { ohms: 22 }, 'a', 'b'],
+      // 380 mA makes 3.2 W here: more than the drawer's biggest resistor likes, but not for 3 s.
+      ['resistor', { ohms: 22, watts: 2 }, 'a', 'b'],
     ]);
     const ok = simulate(fine.b);
     ok.run(3);
     expect(ok.takeEvents()).toEqual([]);
+  });
+
+  it.each(['5v', '9v', '12v'])('pulls in a %s relay straight across a battery', (volts) => {
+    // Coils of 0.1 to 0.5 H: during the first tiny steps their share of the matrix is some
+    // 10¹⁸ times the leak across the open contacts, which must not count as "no answer".
+    const v = parseFloat(volts);
+    const b = new CircuitBuilder();
+    const cells = Array.from({ length: Math.ceil(v / 6) }, (_, i) =>
+      b.part('battery', i * 10, 0, ideal('aa4')),
+    );
+    cells.slice(1).forEach((c, i) => b.connect(cells[i]!, '+', c, '-'));
+    const k = b.part('relay', 60, 0, { volts });
+    b.connect(cells.at(-1)!, '+', k, 'c1').connect(k, 'c2', cells[0]!, '-');
+    const sim = simulate(b);
+    sim.run(0.05);
+    expect(sim.stats.struggles).toBe(0);
+    expect(sim.stats.steps).toBeLessThan(500);
+    expect(sim.readouts(k).energized).toBe(1);
   });
 
   it('pulls in a relay and clicks', () => {

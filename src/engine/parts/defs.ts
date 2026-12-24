@@ -140,7 +140,21 @@ const choices = <T extends string | number>(entries: [T, string][]): Choice[] =>
 const modelChoices = (models: Record<string, { name: string }>, keys?: string[]): Choice[] =>
   (keys ?? Object.keys(models)).map((k) => ({ value: k, label: models[k]!.name }));
 
-const deadProp: PropSpec = { key: 'dead', label: 'Damage', kind: 'choice', default: '', hidden: true };
+/** How the part is broken, if it is (see damage.ts). */
+const deadProp: PropSpec = {
+  key: 'dead',
+  label: 'Damage',
+  kind: 'choice',
+  default: '',
+  hidden: true,
+  choices: choices([
+    ['', 'None'],
+    ['burnt', 'Burnt through'],
+    ['short', 'Shorted inside'],
+    ['popped', 'Burst'],
+    ['gate', 'Punctured gate'],
+  ]),
+};
 
 // ------------------------------------------------------------------ the catalog
 
@@ -408,6 +422,7 @@ const PARTS: PartDef[] = [
         series: 'E12',
       },
       spanProp(4),
+      deadProp,
     ],
     body: axialBody(4),
   },
@@ -758,6 +773,7 @@ const PARTS: PartDef[] = [
         live: true,
         hint: 'Dark room 1 lx, living room 100 lx, office 500 lx, daylight 10 000 lx.',
       },
+      deadProp,
     ],
     body: fixed({ x: -0.6, y: -2.2, w: 3.2, h: 2.8 }),
   },

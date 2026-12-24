@@ -175,6 +175,19 @@ describe('compileNetlist', () => {
     expect(nl.diagnostics.some((d) => d.code === 'floating-gate')).toBe(true);
   });
 
+  it('points out parts that are broken', () => {
+    const b = new CircuitBuilder();
+    const led = b.part('led', 10, 0, { dead: 'burnt' });
+    const fuse = b.part('fuse', 20, 0, { blown: true });
+    b.part('resistor', 30, 0);
+    const broken = compileNetlist(b.circuit).diagnostics.filter((d) => d.code === 'broken-part');
+    expect(broken.map((d) => [d.title, d.parts])).toEqual([
+      ['LED1 is broken', [led]],
+      ['F1 has blown', [fuse]],
+    ]);
+    expect(broken[0]!.detail).toContain('no current gets past');
+  });
+
   it('has the same signature when only positions change', () => {
     const make = (col: number) => {
       const b = bench();

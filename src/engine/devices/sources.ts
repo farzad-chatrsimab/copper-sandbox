@@ -9,9 +9,11 @@ import {
   numProp,
   type Alloc,
   type DeviceContext,
+  type Facts,
   type Readouts,
   type Stamp,
   type StepInfo,
+  type Strain,
 } from './device';
 
 export class Battery extends Device {
@@ -23,6 +25,10 @@ export class Battery extends Device {
   private socUsed = 1;
   private emf = 9;
   private r = 1;
+  /** Fraction of the push lost inside the battery. */
+  private readonly lost = this.gauge(0.3, 1);
+  /** Current being forced in backwards (A). */
+  private readonly charging = this.gauge(0.3, 0.3);
 
   constructor(ctx: DeviceContext) {
     super(ctx);
@@ -31,10 +37,10 @@ export class Battery extends Device {
     this.update();
   }
 
-  private update(): void {
+  private update(props: Props = this.props): void {
     this.socUsed = this.soc;
     this.emf = this.model.volts * batteryCurve(this.soc);
-    const fixed = numProp(this.props, 'rint', -1);
+    const fixed = numProp(props, 'rint', -1);
     this.r = fixed >= 0 ? fixed : batteryResistance(this.model.rint, this.soc);
   }
 
@@ -63,33 +69,69 @@ export class Battery extends Device {
 
   override accept(x: Float64Array, info: StepInfo): boolean {
     if (info.h <= 0) return false;
-    this.soc = Math.min(1, Math.max(0, this.soc - (this.output(x) * info.h) / (this.model.mah * 3.6)));
+    const out = this.output(x);
+    this.soc = Math.min(1, Math.max(0, this.soc - (out * info.h) / (this.model.mah * 3.6)));
     if (Math.abs(this.soc - this.socUsed) > 1e-3) this.update();
+    this.lost.step(Math.max(0, out * this.r) / this.emf, info.h);
+    this.charging.step(Math.max(0, -out), info.h);
     return false;
   }
 
-  override setProps(props: Props): boolean {
+  /** What it delivers, and how long it would last like this (minutes). */
+  protected override facts(x: Float64Array): Facts {
+    const amps = this.output(x);
+    const left = this.soc * this.model.mah * 3.6;
+    return {
+      volts: this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!),
+      amps: Math.abs(amps),
+      emf: this.emf,
+      ohms: this.r,
+      minutes: amps > 1e-6 ? left / amps / 60 : Infinity,
+      soc: this.soc,
+    };
+  }
+
+  override strains(x: Float64Array): Strain[] {
+    const facts = this.facts(x);
+    return [
+      // Half its volts are lost inside once the circuit offers less resistance than the battery.
+      {
+        code: 'battery-overloaded',
+        ratio: this.lost.value * 2,
+        now: facts.amps! * this.r > this.emf / 2,
+        facts,
+      },
+      { code: 'battery-flat', ratio: Math.min(2, 0.05 / Math.max(1e-3, this.soc)), now: true, facts },
+      {
+        code: 'battery-charging',
+        ratio: this.charging.value / 5e-3,
+        now: this.output(x) < 0,
+        facts: { ...facts, amps: this.charging.value },
+      },
+    ];
+  }
+
+  protected override apply(props: Props): boolean {
     const charge = numProp(props, 'charge', 1);
     const kindChanged = props.kind !== this.props.kind;
     if (kindChanged || charge !== numProp(this.props, 'charge', 1))
       this.soc = Math.min(1, Math.max(0, charge));
-    this.props = props;
     this.model = BATTERIES[String(props.kind)] ?? BATTERIES['9v']!;
-    this.update();
+    this.update(props);
     return true;
   }
 
-  override save(): number[] {
+  protected override save(): number[] {
     return [this.soc, this.socUsed];
   }
 
-  override load(d: number[]): void {
+  protected override load(d: number[]): void {
     this.soc = d[1] ?? d[0] ?? this.soc;
     this.update();
     this.soc = d[0] ?? this.soc;
   }
 
-  override readouts(x: Float64Array): Readouts {
+  protected override readouts(x: Float64Array): Readouts {
     return { soc: this.soc, emf: this.emf, ohms: this.r, amps: this.output(x) };
   }
 }

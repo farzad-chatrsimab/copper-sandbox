@@ -1,34 +1,52 @@
 <script lang="ts">
-  import type { Diagnostic } from '../../engine';
+  import { tick } from 'svelte';
+  import type { BenchController } from '../bench/controller.svelte';
   import Icon from '../components/Icon.svelte';
+  import type { Problem } from '../problems';
   import { doc } from '../state/doc.svelte';
-  import { sim } from '../state/sim.svelte';
+  import { problems } from '../state/problems.svelte';
+  import ProblemCard from './ProblemCard.svelte';
 
   interface Props {
+    controller: BenchController;
     /** Select and show the parts a problem is about. */
     onfocus: (parts: string[], wires: string[]) => void;
   }
-  let { onfocus }: Props = $props();
+  let { controller: ctl, onfocus }: Props = $props();
 
-  let open = $state(false);
+  let cards: HTMLUListElement | undefined = $state();
 
-  /** Errors first, then warnings, then gentle notes ("R2 isn't connected yet"). */
-  const RANK = { error: 0, warning: 1, info: 2 } as const;
-  const list = $derived(
-    [...sim.damage, ...sim.runtime, ...doc.diagnostics].sort((a, b) => RANK[a.severity] - RANK[b.severity]),
-  );
+  const list = $derived(problems.list);
   const errors = $derived(list.filter((d) => d.severity === 'error').length);
   const warnings = $derived(list.filter((d) => d.severity === 'warning').length);
   const notes = $derived(list.length - errors - warnings);
   const empty = $derived(doc.circuit.parts.length === 0);
+  const broken = $derived(problems.brokenParts);
 
-  function show(d: Diagnostic): void {
+  function show(d: Problem): void {
     onfocus(d.parts ?? [], d.wires ?? []);
   }
+
+  // Somebody asked why a part broke: go to what it says about it.
+  $effect(() => {
+    const asked = problems.asked;
+    if (!asked) return;
+    problems.asked = null;
+    void tick().then(() => {
+      const card = cards?.children[list.findIndex((d) => d.parts?.includes(asked.part))];
+      card?.scrollIntoView({ block: 'nearest' });
+      card?.querySelector('button')?.focus({ preventScroll: true });
+    });
+  });
 </script>
 
-<section class="problems" class:open aria-label="Problems">
-  <button class="bar" aria-expanded={open} onclick={() => (open = !open)} disabled={!list.length}>
+<section class="problems" aria-label="Problems">
+  <button
+    class="bar"
+    aria-expanded={problems.open}
+    onclick={() => (problems.open = !problems.open)}
+    disabled={!list.length}
+  >
     {#if errors + warnings}
       <span class="icon" class:error={errors > 0}><Icon name="warning" size={16} /></span>
       <span>
@@ -36,11 +54,12 @@
           ? ` (${errors} serious)`
           : ''}{notes ? ` · ${notes} note${notes === 1 ? '' : 's'}` : ''}
       </span>
-      <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} />
+      {#if !problems.open}<span class="first muted">{list[0]!.title}</span>{/if}
+      <Icon name={problems.open ? 'chevronDown' : 'chevronRight'} size={16} />
     {:else if notes}
       <span class="icon info"><Icon name="info" size={16} /></span>
       <span>Nothing wrong so far · {notes} note{notes === 1 ? '' : 's'}</span>
-      <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} />
+      <Icon name={problems.open ? 'chevronDown' : 'chevronRight'} size={16} />
     {:else if empty}
       <span class="muted">Checks appear here once there is a circuit.</span>
     {:else}
@@ -48,16 +67,18 @@
       <span class="muted">The wiring looks complete.</span>
     {/if}
   </button>
-  {#if open && list.length}
-    <ul class="scroll">
-      {#each list as d, i (i)}
-        <li class={d.severity}>
-          <button class="item" onclick={() => show(d)}>
-            <b>{d.title}</b>
-            <span>{d.detail}</span>
-            {#if d.fix}<span class="fix">Try: {d.fix}</span>{/if}
-          </button>
-        </li>
+  {#if problems.open && list.length}
+    {#if broken.length > 1}
+      <div class="all">
+        <span class="muted">{broken.length} parts are broken.</span>
+        <button class="btn btn-sm" onclick={() => ctl.replace(broken)}>
+          <Icon name="reset" size={16} /> Replace them all
+        </button>
+      </div>
+    {/if}
+    <ul class="scroll" bind:this={cards}>
+      {#each list as d (d.key)}
+        <li><ProblemCard problem={d} controller={ctl} onshow={show} /></li>
       {/each}
     </ul>
   {/if}
@@ -82,9 +103,15 @@
     font-size: 16px;
     cursor: pointer;
     text-align: left;
+    white-space: nowrap;
   }
   .bar[disabled] {
     cursor: default;
+  }
+  .first {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .icon {
     display: grid;
@@ -99,6 +126,13 @@
   .icon.info {
     color: var(--ui-text-dim);
   }
+  .all {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 6px;
+    font-size: 15px;
+  }
   ul {
     list-style: none;
     margin: 0;
@@ -107,43 +141,5 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-  }
-  li {
-    border-left: 4px solid var(--ui-warn);
-  }
-  li.error {
-    border-left-color: var(--ui-danger);
-  }
-  li.info {
-    border-left-color: var(--ui-text-dim);
-  }
-  .item {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: 100%;
-    padding: 6px 8px;
-    background: var(--c0);
-    border: 0;
-    color: var(--ui-text);
-    font-family: var(--font-body);
-    font-size: 15px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .item:hover,
-  .item:focus-visible {
-    background: var(--ui-panel-hi);
-  }
-  .item b {
-    font-weight: 400;
-    color: var(--ui-text);
-    font-size: 16px;
-  }
-  .item span {
-    color: var(--ui-text-dim);
-  }
-  .fix {
-    color: var(--ui-accent) !important;
   }
 </style>

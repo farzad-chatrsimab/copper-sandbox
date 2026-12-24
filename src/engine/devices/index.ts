@@ -6,7 +6,7 @@ import { Bulb, Button, Capacitor, Fuse, Inductor, Ldr, Ntc, Pot, Resistor, Switc
 import { Bjt, Diode, Mosfet } from './semis';
 import { Battery } from './sources';
 
-export type { Device, DeviceEvent } from './device';
+export type { Device, DeviceEvent, Facts, Fault, PartSound, Strain } from './device';
 
 /** The physics for a part, or null for parts with none of their own (ground symbols). */
 export function createDevice(

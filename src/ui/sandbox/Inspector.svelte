@@ -22,8 +22,10 @@
   import { partValue } from '../describe';
   import { ChangeItems, cloneNote, clonePart, cloneWire, RenameCircuit } from '../state/commands';
   import { doc } from '../state/doc.svelte';
+  import { problems } from '../state/problems.svelte';
   import LiveReadings from './LiveReadings.svelte';
   import NumberField from './NumberField.svelte';
+  import ProblemCard from './ProblemCard.svelte';
   import { partPreview } from './preview';
 
   interface Props {
@@ -60,6 +62,8 @@
   const count = $derived(doc.selection.parts.size + doc.selection.wires.size + doc.selection.notes.size);
   const def = $derived(part ? PART_DEFS[part.type] : undefined);
   const label = $derived(part ? (doc.scene.labels.get(part.id) ?? part.id) : '');
+  /** What is wrong with it: broken, pushed too hard, wired up oddly. */
+  const wrong = $derived(part ? problems.about(part.id) : []);
 
   $effect(() => {
     void focusToken;
@@ -222,6 +226,14 @@
       </div>
     </header>
     <p class="blurb">{def.blurb}</p>
+
+    {#if wrong.length}
+      <section aria-label="Problems with {label}">
+        {#each wrong as d (d.key)}
+          <ProblemCard problem={d} controller={ctl} />
+        {/each}
+      </section>
+    {/if}
 
     <LiveReadings {part} />
 

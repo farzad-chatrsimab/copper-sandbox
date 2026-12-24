@@ -9,6 +9,7 @@ export class LU {
   private lu: Float64Array;
   private last: Float64Array;
   private perm: Int32Array;
+  private size: Float64Array;
   private valid = false;
   /** Factorisations done (for the solver's statistics). */
   factorCount = 0;
@@ -18,6 +19,7 @@ export class LU {
     this.lu = new Float64Array(n * n);
     this.last = new Float64Array(n * n);
     this.perm = new Int32Array(n);
+    this.size = new Float64Array(n);
   }
 
   /**
@@ -31,9 +33,11 @@ export class LU {
     m.set(a);
     const perm = this.perm;
     for (let i = 0; i < n; i++) perm[i] = i;
-    let scale = 0;
-    for (let i = 0; i < n * n; i++) scale = Math.max(scale, Math.abs(m[i]!));
-    const tiny = Math.max(1e-300, scale * 1e-18);
+    // What counts as "nothing left" depends on the unknown: the leak across an open contact
+    // (1e-9) and a coil during a tiny time step (1e9) can be in the same circuit.
+    const size = this.size.fill(0);
+    for (let i = 0; i < n; i++)
+      for (let k = 0; k < n; k++) size[k] = Math.max(size[k]!, Math.abs(m[i * n + k]!));
     this.valid = false;
     this.factorCount++;
     for (let k = 0; k < n; k++) {
@@ -47,7 +51,7 @@ export class LU {
           p = i;
         }
       }
-      if (best <= tiny) return false;
+      if (best <= Math.max(1e-300, size[k]! * 1e-18)) return false;
       if (p !== k) {
         for (let j = 0; j < n; j++) {
           const t = m[k * n + j]!;

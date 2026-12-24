@@ -1,13 +1,13 @@
 /**
  * The analog simulator: modified nodal analysis, Newton-Raphson for the nonlinear parts,
- * and adaptive time stepping (trapezoidal rule, with backward Euler right after anything
- * jumps). Deterministic: the same circuit and the same inputs give the same numbers,
+ * and adaptive time stepping (trapezoidal rule, with two steps of backward Euler right after
+ * anything jumps). Deterministic: the same circuit and the same inputs give the same numbers,
  * however the steps are grouped into frames.
  *
  * Power-on is like real life: capacitors start empty, coils carry no current, and the
  * circuit takes it from there.
  */
-import { createDevice, type Device, type DeviceEvent } from '../devices';
+import { createDevice, type Device, type DeviceEvent, type Strain } from '../devices';
 import { Stamp, type Alloc, type Readouts, type StepInfo } from '../devices/device';
 import type { Netlist } from '../netlist';
 import type { Diagnostic, Props } from '../types';
@@ -28,6 +28,12 @@ export interface SimOptions {
 export interface Carry {
   t: number;
   parts: Map<string, { type: string; data: number[] }>;
+}
+
+/** One moment frozen, to look into later: every part's state and the current in every leg. */
+export interface Moment extends Carry {
+  /** Current into every leg (netlist leg order). */
+  amps: Float64Array;
 }
 
 export interface SimSnapshot {
@@ -69,6 +75,14 @@ export interface SimFrame {
 }
 
 const H_RESTART = 1e-8;
+/**
+ * Steps of backward Euler after a jump. The first one turns the jump into a spike of current
+ * through every capacitor, and the trapezoidal rule would keep that ringing for ever; the
+ * second one, with nothing jumping any more, brings it back to rest.
+ */
+const EULER_STEPS = 2;
+/** So short that nothing stored can change much, long enough for stray capacitance to settle. */
+const H_INSTANT = 1e-6;
 const NEWTON_TRAN = 40;
 const NEWTON_DC = 150;
 
@@ -271,7 +285,7 @@ export class Simulator {
 
   // ---------------------------------------------------------------- time
 
-  /** Forget history: the next steps restart small with backward Euler. */
+  /** Forget history: restart with small steps, the first few of them backward Euler. */
   jump(): void {
     this.sinceJump = 0;
     this.histCount = 0;
@@ -311,14 +325,15 @@ export class Simulator {
     let ratio: number;
     let info: StepInfo;
     for (;;) {
-      info = { h, method: this.sinceJump === 0 ? 'be' : 'tr', t: this.t + h, dc: false };
+      info = { h, method: this.sinceJump < EULER_STEPS ? 'be' : 'tr', t: this.t + h, dc: false };
       for (const d of this.live) d.begin(info);
       this.xNew.set(this.x);
       if (!this.newton(info, NEWTON_TRAN)) {
         if (h > hmin * 1.5) {
           h = Math.max(hmin, h / 8);
           atBreak = false;
-          this.sinceJump = 0;
+          // Backward Euler is sturdier, but its error goes unchecked: just the one step.
+          this.sinceJump = Math.min(this.sinceJump, EULER_STEPS - 1);
           this.stats.rejected++;
           continue;
         }
@@ -338,7 +353,9 @@ export class Simulator {
     }
     this.commit(h);
     let jumped = atBreak;
+    const before = this.events.length;
     for (const d of this.live) if (d.accept(this.x, info)) jumped = true;
+    this.remember(before);
     this.stats.steps++;
     this.stats.h = h;
     if (jumped) {
@@ -349,6 +366,35 @@ export class Simulator {
     this.pushHistory();
     const grow = ratio > 0 ? Math.min(2, 0.9 * ratio ** (-1 / 3)) : 2;
     this.h = Math.min(hmax, h * Math.max(0.3, grow));
+  }
+
+  /** Keep the moment with anything that just broke, to explain it later. */
+  private remember(from: number): void {
+    let moment: Moment | undefined;
+    for (let i = from; i < this.events.length; i++) {
+      const e = this.events[i]!;
+      // The leg currents are still those of the step that did it, from just before it broke.
+      if (e.kind === 'damage') e.moment = moment ??= { ...this.carry(), amps: this.legI.slice() };
+    }
+  }
+
+  /** This moment, frozen. */
+  moment(): Moment {
+    this.netlist.parts.forEach((p, i) => this.devices[i]?.legCurrents(this.x, this.legI, p.legBase));
+    return { ...this.carry(), amps: this.legI.slice() };
+  }
+
+  /**
+   * Solve for this very instant: every capacitor keeps its charge and every coil its
+   * current, and nothing moves on. Leaves the answer in `x`. False when there is none.
+   */
+  instant(): boolean {
+    const info: StepInfo = { h: H_INSTANT, method: 'be', t: this.t, dc: false };
+    for (const d of this.live) d.begin(info);
+    this.xNew.set(this.x);
+    if (!this.newton(info, NEWTON_DC) && !this.gminStepping(info)) return false;
+    this.x.set(this.xNew);
+    return true;
   }
 
   private struggling(): void {
@@ -480,7 +526,21 @@ export class Simulator {
   }
 
   readouts(partId: string): Readouts {
-    return this.device(partId)?.readouts(this.x) ?? {};
+    return this.device(partId)?.read(this.x) ?? {};
+  }
+
+  /**
+   * The circuit was changed: whatever was wrong has to show itself again. Every part looks
+   * anew at how hard it is being pushed, and the solver forgets its complaints.
+   */
+  recheck(): void {
+    this.solverDiagnostics.length = 0;
+    for (const d of this.live) d.recheck();
+  }
+
+  /** How hard every part is being pushed right now. */
+  strains(): { device: Device; strain: Strain }[] {
+    return this.live.flatMap((device) => device.strains(this.x).map((strain) => ({ device, strain })));
   }
 
   /** Everything the bench draws, averaged since the last frame; then start averaging anew. */
@@ -508,7 +568,7 @@ export class Simulator {
     const readouts: Record<string, Readouts> = {};
     this.devices.forEach((d, k) => {
       if (!d) return;
-      const r = d.readouts(this.x);
+      const r = d.read(this.x);
       if (Object.keys(r).length) readouts[nl.parts[k]!.id] = r;
     });
     this.accI.fill(0);
@@ -537,7 +597,7 @@ export class Simulator {
       histT: this.histT.slice(),
       histS: this.histS.slice(),
       histCount: this.histCount,
-      devices: this.devices.map((d) => d?.save() ?? []),
+      devices: this.devices.map((d) => d?.snapshot() ?? []),
     };
   }
 
@@ -550,7 +610,7 @@ export class Simulator {
     this.histT.set(s.histT);
     this.histS.set(s.histS);
     this.histCount = s.histCount;
-    this.devices.forEach((d, i) => d?.load(s.devices[i]!));
+    this.devices.forEach((d, i) => d?.restore(s.devices[i]!, true));
     this.accI.fill(0);
     this.accP.fill(0);
     this.accV.fill(0);
@@ -562,7 +622,7 @@ export class Simulator {
   carry(): Carry {
     const parts = new Map<string, { type: string; data: number[] }>();
     this.devices.forEach((d, i) => {
-      if (d) parts.set(d.id, { type: this.netlist.parts[i]!.type, data: d.save() });
+      if (d) parts.set(d.id, { type: this.netlist.parts[i]!.type, data: d.snapshot() });
     });
     return { t: this.t, parts };
   }
@@ -571,7 +631,7 @@ export class Simulator {
     this.t = this.goal = c.t;
     for (const d of this.live) {
       const saved = c.parts.get(d.id);
-      if (saved && saved.type === d.type) d.load(saved.data);
+      if (saved && saved.type === d.type) d.restore(saved.data, false);
     }
     this.jump();
   }

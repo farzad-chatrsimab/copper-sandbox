@@ -2,6 +2,11 @@
  * Undo/redo with the command pattern. Every edit to a circuit is a {@link Command} that can
  * apply and revert itself. {@link History} keeps the two stacks and merges bursts (typing in
  * a field, nudging with the arrow keys) into one undo step.
+ *
+ * While the circuit runs, parts change by themselves: a switch is flipped, an LED burns out.
+ * That can happen at any moment, also during a drag or between an edit and its undo. So an
+ * edit only ever writes what it is about, never a whole old copy of a part: undoing a move
+ * doesn't bring a burnt LED back to life.
  */
 import type { Circuit, NoteInstance, PartInstance, WireInstance } from '../../engine';
 
@@ -60,6 +65,41 @@ function replaceById<T extends { id: string }>(list: T[], items: T[], clone: (t:
   }
 }
 
+/** `now` with whatever differs between `before` and `after` written over it, and nothing else. */
+function patch<T extends object>(now: T, before: T, after: T): T {
+  const out = { ...now };
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof T>) {
+    if (before[k] === after[k]) continue;
+    if (after[k] === undefined) delete out[k];
+    else out[k] = after[k];
+  }
+  return out;
+}
+
+/** The items after a change from `before` to `after`. */
+function change(c: Items, before: Items, after: Items): void {
+  const was = new Map(before.parts.map((p) => [p.id, p]));
+  const becomes = new Map(after.parts.map((p) => [p.id, p]));
+  c.parts.forEach((p, i) => {
+    const a = was.get(p.id);
+    const b = becomes.get(p.id);
+    if (a && b) c.parts[i] = { ...patch(p, a, b), props: patch(p.props, a.props, b.props) };
+  });
+  replaceById(c.wires, after.wires, cloneWire);
+  replaceById(c.notes, after.notes, cloneNote);
+}
+
+/** Put items where these ones are. What the parts are like by now stays as it is. */
+export function placeItems(c: Circuit, items: Items): void {
+  const at = new Map(items.parts.map((p) => [p.id, p]));
+  c.parts.forEach((p, i) => {
+    const to = at.get(p.id);
+    if (to) c.parts[i] = { ...p, x: to.x, y: to.y, rot: to.rot };
+  });
+  replaceById(c.wires, items.wires, cloneWire);
+  replaceById(c.notes, items.notes, cloneNote);
+}
+
 const idsOf = (i: Items): string =>
   [...i.parts.map((p) => p.id), '|', ...i.wires.map((w) => w.id), '|', ...i.notes.map((n) => n.id)].join(',');
 
@@ -67,7 +107,7 @@ const idsOf = (i: Items): string =>
 export class AddItems implements Command {
   constructor(
     readonly label: string,
-    readonly items: Items,
+    private items: Items,
   ) {}
   apply(c: Circuit): void {
     c.parts.push(...this.items.parts.map(clonePart));
@@ -75,7 +115,10 @@ export class AddItems implements Command {
     c.notes.push(...this.items.notes.map(cloneNote));
   }
   revert(c: Circuit): void {
-    removeById(c.parts, new Set(this.items.parts.map((p) => p.id)));
+    const parts = new Set(this.items.parts.map((p) => p.id));
+    // Redoing brings them back the way they are now, not the way they came out of the drawer.
+    this.items = { ...this.items, parts: c.parts.filter((p) => parts.has(p.id)).map(clonePart) };
+    removeById(c.parts, parts);
     removeById(c.wires, new Set(this.items.wires.map((w) => w.id)));
     removeById(c.notes, new Set(this.items.notes.map((n) => n.id)));
   }
@@ -93,14 +136,20 @@ export class RemoveItems implements Command {
   constructor(
     readonly label: string,
     circuit: Circuit,
-    ids: Partial<ItemIds>,
+    private readonly ids: Partial<ItemIds>,
   ) {
-    const parts = new Set(ids.parts ?? []);
-    const wires = new Set(ids.wires ?? []);
-    const notes = new Set(ids.notes ?? []);
-    circuit.parts.forEach((p, i) => parts.has(p.id) && this.parts.push([i, clonePart(p)]));
-    circuit.wires.forEach((w, i) => wires.has(w.id) && this.wires.push([i, cloneWire(w)]));
-    circuit.notes.forEach((n, i) => notes.has(n.id) && this.notes.push([i, cloneNote(n)]));
+    this.remember(circuit);
+  }
+
+  /** Keep what is about to go, as it is now. */
+  private remember(c: Circuit): void {
+    const pick = <T extends { id: string }>(list: T[], ids: string[] = [], clone: (t: T) => T) => {
+      const wanted = new Set(ids);
+      return list.flatMap((t, i): [number, T][] => (wanted.has(t.id) ? [[i, clone(t)]] : []));
+    };
+    this.parts = pick(c.parts, this.ids.parts, clonePart);
+    this.wires = pick(c.wires, this.ids.wires, cloneWire);
+    this.notes = pick(c.notes, this.ids.notes, cloneNote);
   }
 
   get count(): number {
@@ -108,6 +157,7 @@ export class RemoveItems implements Command {
   }
 
   apply(c: Circuit): void {
+    this.remember(c);
     removeById(c.parts, new Set(this.parts.map(([, p]) => p.id)));
     removeById(c.wires, new Set(this.wires.map(([, w]) => w.id)));
     removeById(c.notes, new Set(this.notes.map(([, n]) => n.id)));
@@ -136,28 +186,17 @@ export class ChangeItems implements Command {
     this.after = cloneItems(after);
   }
   apply(c: Circuit): void {
-    put(c, this.after);
+    change(c, this.before, this.after);
   }
   revert(c: Circuit): void {
-    put(c, this.before);
+    change(c, this.after, this.before);
   }
   merge(next: Command): boolean {
     if (!(next instanceof ChangeItems) || !this.mergeKey || next.mergeKey !== this.mergeKey) return false;
     if (idsOf(this.after) !== idsOf(next.after)) return false;
-    this.after = next.after;
+    change(this.after, next.before, next.after);
     return true;
   }
-}
-
-/** Write copies of these items over the ones with the same ids. */
-export function putItems(c: Circuit, items: Items): void {
-  put(c, items);
-}
-
-function put(c: Circuit, items: Items): void {
-  replaceById(c.parts, items.parts, clonePart);
-  replaceById(c.wires, items.wires, cloneWire);
-  replaceById(c.notes, items.notes, cloneNote);
 }
 
 export class RenameCircuit implements Command {

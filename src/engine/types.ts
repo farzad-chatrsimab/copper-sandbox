@@ -65,6 +65,22 @@ export interface Circuit {
 
 export type Severity = 'error' | 'warning' | 'info';
 
+/** A change to one part that would help. */
+export interface PartChange {
+  part: string;
+  /** New values for some of its properties. */
+  props?: Props;
+  /** Turn it round, end for end. */
+  flip?: boolean;
+}
+
+/** Something the workbench can do about a problem at the press of a button. */
+export type FixAction =
+  /** Change some parts. If one of them is broken, it is replaced at the same time. */
+  | { kind: 'change'; label: string; changes: PartChange[] }
+  /** Take a part out of the drawer with these values, ready to place. */
+  | { kind: 'place'; label: string; type: string; props: Props };
+
 export interface Diagnostic {
   code: string;
   severity: Severity;
@@ -74,6 +90,8 @@ export interface Diagnostic {
   detail: string;
   /** Suggested fix, worked out from the circuit when possible. */
   fix?: string;
+  /** The same fix, ready to use. */
+  actions?: FixAction[];
   parts?: string[];
   wires?: string[];
   /** Simulation time (seconds) for runtime events. */

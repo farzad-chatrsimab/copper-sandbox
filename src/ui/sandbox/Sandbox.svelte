@@ -2,12 +2,13 @@
   import { onMount } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { emptyBench, firstCircuit } from '../../circuits/starters';
-  import type { Circuit } from '../../engine';
+  import type { Circuit, Diagnostic } from '../../engine';
   import { BenchController } from '../bench/controller.svelte';
   import Icon from '../components/Icon.svelte';
   import Toasts from '../components/Toasts.svelte';
   import { router } from '../router.svelte';
   import { doc } from '../state/doc.svelte';
+  import { problems } from '../state/problems.svelte';
   import { sim } from '../state/sim.svelte';
   import { loadAutosave, saveAutosave, saveCircuit } from '../state/persist';
   import { decodeCircuit } from '../state/share';
@@ -113,8 +114,21 @@
     saveTimer = setTimeout(() => void flush(), 1000);
   });
 
+  /** Something broke: say so, and offer to explain. */
+  function broke(part: string, why: Diagnostic): void {
+    toast(why.title, why.severity === 'error' ? 'error' : 'warn', 6000, {
+      label: 'Why?',
+      run: () => {
+        problems.explain(part);
+        doc.selectIds({ parts: [part] });
+        ctl.focusParts([part], false);
+      },
+    });
+  }
+
   onMount(() => {
     sim.start();
+    sim.onbreak.add(broke);
     const hide = () => {
       if (document.visibilityState === 'hidden') void flush();
     };
@@ -126,6 +140,7 @@
     };
     window.addEventListener('resize', resize);
     return () => {
+      sim.onbreak.delete(broke);
       sim.stop();
       void flush();
       ctl.cancel();
@@ -288,7 +303,7 @@
       <div class="stage">
         <BenchCanvas controller={ctl} />
       </div>
-      <ProblemsPanel onfocus={focusOn} />
+      <ProblemsPanel controller={ctl} onfocus={focusOn} />
     </div>
     {#if inspectorOpen}
       <div class="side right"><Inspector controller={ctl} {focusToken} /></div>

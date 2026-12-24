@@ -10,6 +10,7 @@
  */
 import { partLabels } from './circuit';
 import { holesOf, legsOf, layoutOf, type PlacedHole } from './geometry';
+import { damageOf, damageText } from './parts/damage';
 import { PART_DEFS, resolveProps, type PartDef } from './parts/defs';
 import { pointKey, type Circuit, type Diagnostic, type PartInstance, type Props, type Pt } from './types';
 
@@ -382,6 +383,17 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
 
   for (const part of nl.parts) {
     if (part.type === 'ground') continue;
+    const damage = damageOf(part.type, part.props);
+    if (damage) {
+      out.push({
+        code: 'broken-part',
+        severity: 'warning',
+        title: part.type === 'fuse' ? `${part.label} has blown` : `${part.label} is broken`,
+        detail: damageText(part.type, damage),
+        fix: 'Replace it. If it breaks again, the circuit is asking too much of it.',
+        parts: [part.id],
+      });
+    }
     const bridged = new Set<string>();
     for (const g of part.def.bridges ?? []) for (const a of g) for (const b of g) bridged.add(`${a},${b}`);
 

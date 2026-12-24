@@ -2,7 +2,17 @@
  * Semiconductors: diodes (and their relatives: Zeners, LEDs, the active buzzer's driver),
  * bipolar transistors (Ebers-Moll) and MOSFETs (square law with a smooth turn-on).
  */
-import { BJTS, DIODES, LEDS, MOSFETS, VT, ledDiode, zenerModel, type DiodeModel } from '../parts/models';
+import {
+  BJTS,
+  DIODES,
+  LED_MAX_CURRENT,
+  LEDS,
+  MOSFETS,
+  VT,
+  ledDiode,
+  zenerModel,
+  type DiodeModel,
+} from '../parts/models';
 import type { Props } from '../types';
 import {
   Device,
@@ -13,11 +23,15 @@ import {
   pnjlim,
   type Alloc,
   type DeviceContext,
+  type Facts,
   type Readouts,
   type Stamp,
   type StepInfo,
+  type Strain,
 } from './device';
 import { CapElement, Junction } from './elements';
+import { G_OPEN, R_MELTED } from './passive';
+import type { Gauge } from './wear';
 
 /** The electrical model of a two-leg junction part. */
 export function diodeModelFor(type: string, props: Props): DiodeModel {
@@ -29,11 +43,25 @@ export function diodeModelFor(type: string, props: Props): DiodeModel {
     case 'buzzer':
       // An active buzzer: an oscillator and a piezo disc behind a protection diode. About
       // 30 mA at 5 V, silent below about 2 V and when connected backwards.
-      return { name: 'buzzer', is: 1e-12, n: 2, rs: 140, bv: 30, ibv: 1e-3, nbv: 1, imax: 0.05, pmax: 0.25 };
+      return {
+        name: 'buzzer',
+        is: 1e-12,
+        n: 2,
+        rs: 140,
+        bv: 30,
+        ibv: 1e-3,
+        nbv: 1,
+        imax: 0.06,
+        pmax: 0.6,
+        tjmax: 85,
+      };
     default:
       return DIODES[String(props.model)] ?? DIODES['1N4148']!;
   }
 }
+
+/** Backwards by more than this (V), an LED or a buzzer that never worked is in the wrong way round. */
+const BACKWARDS = 2.5;
 
 /** A diode with series resistance: anode → Rs → junction → cathode. */
 export class Diode extends Device {
@@ -41,6 +69,11 @@ export class Diode extends Device {
   model: DiodeModel;
   private readonly j: Junction;
   private m = -1;
+  /** Forward current as a fraction of the most an LED is made for. */
+  private readonly bright = this.gauge(0.05, 2);
+  private readonly backwards = this.gauge(0.3, 0.1);
+  /** It has conducted since it was put in, so it can't be the wrong way round. */
+  private worked = false;
 
   constructor(ctx: DeviceContext) {
     super(ctx);
@@ -49,24 +82,31 @@ export class Diode extends Device {
   }
 
   override setup(alloc: Alloc): void {
-    if (this.model.rs > 0) this.m = alloc.node();
+    this.m = alloc.node();
+  }
+
+  /** Conductances of a broken one: anode to the middle, and the middle to the cathode. */
+  private wreck(): [number, number] {
+    // Diodes melt into a short; the hair-thin wire in an LED (or a buzzer's coil) burns through.
+    return this.damage === 'short' ? [2 / R_MELTED, 2 / R_MELTED] : [1 / this.model.rs, G_OPEN];
   }
 
   stamp(s: Stamp): void {
     const [a, k] = this.nodes as [number, number];
-    if (this.m >= 0) {
-      s.g(a, this.m, 1 / this.model.rs);
-      this.j.stamp(s, this.m, k);
-    } else {
-      this.j.stamp(s, a, k);
+    if (this.damage) {
+      const [g1, g2] = this.wreck();
+      s.g(a, this.m, g1);
+      s.g(this.m, k, g2);
+      return;
     }
+    s.g(a, this.m, 1 / this.model.rs);
+    this.j.stamp(s, this.m, k);
   }
 
   /** Current from anode to cathode. */
   current(x: Float64Array): number {
-    const [a, k] = this.nodes as [number, number];
-    if (this.m >= 0) return (this.v(x, a) - x[this.m]!) / this.model.rs;
-    return this.j.current(this.v(x, a) - this.v(x, k));
+    const g = this.damage ? this.wreck()[0] : 1 / this.model.rs;
+    return (this.v(x, this.nodes[0]!) - x[this.m]!) * g;
   }
 
   legCurrents(x: Float64Array, out: Float64Array, o: number): void {
@@ -75,29 +115,158 @@ export class Diode extends Device {
     out[o + 1] = -i;
   }
 
-  override heat(x: Float64Array): number {
-    return this.current(x) * (this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!));
+  private vak(x: Float64Array): number {
+    return this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!);
   }
 
-  override setProps(props: Props): boolean {
-    const model = diodeModelFor(this.type, props);
-    if (model.rs > 0 !== this.m >= 0) return false;
-    this.props = props;
-    this.model = model;
-    this.j.set(model);
+  override heat(x: Float64Array): number {
+    return this.current(x) * this.vak(x);
+  }
+
+  override accept(x: Float64Array, info: StepInfo): boolean {
+    if (info.h > 0 && !this.damage) {
+      const i = this.current(x);
+      if (this.type === 'led') this.bright.step(Math.max(0, i) / LED_MAX_CURRENT, info.h);
+      if (i > 1e-4) this.worked = true;
+      this.backwards.step(this.worked ? 0 : Math.max(0, -this.vak(x)) / BACKWARDS, info.h);
+    }
+    return this.warm(x, info);
+  }
+
+  protected override overheated(x: Float64Array, t: number): void {
+    const open = this.type === 'led' || this.type === 'buzzer';
+    this.fail(open ? 'burnt' : 'short', `${this.type}-burnt`, this.facts(x), t);
+  }
+
+  protected override facts(x: Float64Array): Facts {
+    return { ...super.facts(x), reverse: this.current(x) < 0 ? 1 : 0 };
+  }
+
+  override strains(x: Float64Array): Strain[] {
+    if (this.damage) return [];
+    const facts = this.facts(x);
+    const out: Strain[] = [];
+    if (this.type === 'led') {
+      const forward = facts.reverse ? 0 : facts.amps!;
+      out.push(overCurrent('led-overdriven', this.bright, { ...facts, amps: forward }, LED_MAX_CURRENT));
+    } else out.push(...super.strains(x));
+    if (this.type === 'led' || this.type === 'buzzer')
+      out.push({ code: 'backwards', ratio: this.backwards.value, now: true, facts });
+    return out;
+  }
+
+  protected override apply(props: Props): boolean {
+    this.model = diodeModelFor(this.type, props);
+    this.j.set(this.model);
     return true;
   }
 
-  override save(): number[] {
-    return [this.j.vd];
+  protected override renew(): void {
+    this.j.vd = 0;
+    this.worked = false;
   }
 
-  override load(d: number[]): void {
+  protected override save(): number[] {
+    return [this.j.vd, this.worked ? 1 : 0];
+  }
+
+  protected override load(d: number[]): void {
     this.j.vd = d[0] ?? 0;
+    this.worked = d[1] === 1;
   }
 
-  override readouts(x: Float64Array): Readouts {
-    return { amps: this.current(x), volts: this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!) };
+  protected override readouts(x: Float64Array): Readouts {
+    return { amps: this.current(x), volts: this.vak(x) };
+  }
+}
+
+/**
+ * Too much current. The gauge says whether it lasts (a flash is fine). Once it does, the
+ * figure to quote is the current itself, or the peak of it if it comes and goes.
+ */
+function overCurrent(code: string, lasting: Gauge, facts: Facts, limit: number): Strain {
+  const amps = Math.max(facts.amps!, lasting.value * limit);
+  return {
+    code,
+    ratio: lasting.value < 1 ? lasting.value : amps / limit,
+    now: facts.amps! > limit,
+    facts: { ...facts, amps },
+  };
+}
+
+// ------------------------------------------------------------------ voltage spikes
+
+/** What a small transistor can swallow in spikes before it gives up (J, all together). */
+const SPIKE_BUDGET = 2e-3;
+
+/**
+ * A coil's current has to go somewhere when a transistor cuts it off: it forces its way
+ * through, at whatever voltage that takes. Small transistors aren't built for that and every
+ * spike wears them out a little; big MOSFETs are, up to the avalanche energy in their datasheet.
+ */
+class Spikes {
+  /** Energy taken so far (J), for parts that wear. */
+  private worn = 0;
+  /** Energy of the spike going on (J). */
+  private pulse = 0;
+  /** Seconds since current last forced its way through. */
+  private quiet = 1;
+  /** Highest voltage of the latest spike (V). */
+  volts = 0;
+
+  constructor(
+    /** The most energy one spike may carry, for parts rated for it. */
+    private readonly rated: number | undefined,
+    private readonly recent: Gauge,
+  ) {}
+
+  /**
+   * Let `amps` be forced through at `volts` for `h` seconds. Says whether a new spike began,
+   * and whether it was one too many.
+   */
+  step(amps: number, volts: number, h: number): { began: boolean; tooMuch: boolean } {
+    const on = amps > 1e-3;
+    const began = on && this.quiet > 1e-3;
+    this.recent.step(on ? 1e3 : 0, on ? 1 : h);
+    if (!on) {
+      this.quiet += h;
+      return { began, tooMuch: false };
+    }
+    if (began) {
+      this.pulse = 0;
+      this.volts = 0;
+    }
+    this.quiet = 0;
+    this.volts = Math.max(this.volts, volts);
+    this.pulse += amps * volts * h;
+    if (this.rated !== undefined) return { began, tooMuch: this.pulse > this.rated };
+    this.worn += amps * volts * h;
+    return { began, tooMuch: this.worn > SPIKE_BUDGET };
+  }
+
+  /** The strain to report: on while there have been spikes in the last few seconds. */
+  strain(facts: Facts): Strain {
+    return {
+      code: 'spikes',
+      ratio: this.recent.value > 1 ? 2 : 0,
+      now: true,
+      facts: { ...facts, volts: this.volts, joules: this.pulse, wears: this.rated === undefined ? 1 : 0 },
+    };
+  }
+
+  renew(): void {
+    this.load([]);
+  }
+
+  save(): number[] {
+    return [this.worn, this.pulse, this.quiet, this.volts];
+  }
+
+  load(d: number[]): void {
+    this.worn = d[0] ?? 0;
+    this.pulse = d[1] ?? 0;
+    this.quiet = d[2] ?? 1;
+    this.volts = d[3] ?? 0;
   }
 }
 
@@ -118,6 +287,12 @@ export class Bjt extends Device {
   private vbe = 0;
   private vbc = 0;
   private readonly avalanche: Junction;
+  /** What is left of a melted one: its base-emitter junction. */
+  private readonly base: Junction;
+  private readonly icmax: number;
+  /** Collector current as a fraction of its rating. */
+  private readonly load_ = this.gauge(0.1, 1);
+  private readonly spikes = new Spikes(undefined, this.gauge(1e-9, 1.5));
   /** Leg positions of C, B, E (legs follow the package pinout). */
   private readonly ic: number;
   private readonly ib: number;
@@ -127,6 +302,8 @@ export class Bjt extends Device {
     super(ctx);
     const m = BJTS[String(ctx.props.model)] ?? BJTS[ctx.type === 'pnp' ? '2N3906' : '2N3904']!;
     this.p = m.polarity === 'pnp' ? -1 : 1;
+    this.icmax = m.icmax;
+    this.base = new Junction({ is: m.is / m.bf, n: 1 });
     this.is = m.is;
     this.bf = m.bf;
     this.br = m.br;
@@ -165,8 +342,19 @@ export class Bjt extends Device {
     };
   }
 
+  /** Conductance from collector to emitter of a broken one. */
+  private wreck(): number {
+    return this.damage === 'short' ? 1 / R_MELTED : G_OPEN;
+  }
+
   stamp(s: Stamp): void {
     const { b, c, e, p } = this;
+    if (this.damage) {
+      s.g(c, e, this.wreck());
+      if (p > 0) this.base.stamp(s, b, e);
+      else this.base.stamp(s, e, b);
+      return;
+    }
     const VBE = s.v(b) - s.v(e);
     const VBC = s.v(b) - s.v(c);
     const vbe = pnjlim(p * VBE, this.vbe, VT, this.vcrit);
@@ -204,12 +392,66 @@ export class Bjt extends Device {
     const vb = this.v(x, b);
     const vc = this.v(x, c);
     const ve = this.v(x, e);
+    if (this.damage) {
+      const ic = (vc - ve) * this.wreck();
+      const ib = p * this.base.current(p * (vb - ve));
+      return [ic, ib, -ic - ib];
+    }
     const q = this.eval(p * (vb - ve), p * (vb - vc), 0);
-    const ia = p > 0 ? this.avalanche.current(ve - vc) : this.avalanche.current(vc - ve);
     // Avalanche current flows from E to C (NPN) inside the part: out of the C leg's node.
-    const ic = p * q.icc - p * ia;
+    const ic = p * q.icc - p * this.forced(x);
     const ib = p * q.ibb;
     return [ic, ib, -ic - ib];
+  }
+
+  /** Current through the avalanche junction (negative when the collector is broken down). */
+  private forced(x: Float64Array): number {
+    return this.avalanche.current(this.p * (this.v(x, this.e) - this.v(x, this.c)));
+  }
+
+  override accept(x: Float64Array, info: StepInfo): boolean {
+    if (info.h > 0 && !this.damage) {
+      const vce = this.p * (this.v(x, this.c) - this.v(x, this.e));
+      this.load_.step(Math.abs(this.currents(x)[0]) / this.icmax, info.h);
+      const { began, tooMuch } = this.spikes.step(-this.forced(x), vce, info.h);
+      if (tooMuch) {
+        this.fail(
+          'short',
+          'transistor-spiked',
+          { ...this.facts(x), volts: this.spikes.volts },
+          info.t,
+          'zap',
+        );
+        return true;
+      }
+      if (began) this.sound('zap');
+    }
+    return this.warm(x, info);
+  }
+
+  protected override overheated(x: Float64Array, t: number): void {
+    this.fail('short', 'transistor-burnt', this.facts(x), t);
+  }
+
+  protected override facts(x: Float64Array): Facts {
+    const [ic, ib] = this.currents(x);
+    return {
+      volts: Math.abs(this.v(x, this.c) - this.v(x, this.e)),
+      amps: Math.abs(ic),
+      base: Math.abs(ib),
+      watts: Math.max(0, this.heat(x)),
+      rated: this.icmax,
+    };
+  }
+
+  override strains(x: Float64Array): Strain[] {
+    if (this.damage) return [];
+    const facts = this.facts(x);
+    return [
+      ...super.strains(x),
+      overCurrent('transistor-overloaded', this.load_, facts, this.icmax),
+      this.spikes.strain(facts),
+    ];
   }
 
   legCurrents(x: Float64Array, out: Float64Array, o: number): void {
@@ -225,22 +467,28 @@ export class Bjt extends Device {
     return ic * (this.v(x, this.c) - ve) + ib * (this.v(x, this.b) - ve);
   }
 
-  override setProps(props: Props): boolean {
+  protected override apply(props: Props): boolean {
     // A different model can mean a different pinout: rebuild.
     return props.model === this.props.model;
   }
 
-  override save(): number[] {
-    return [this.vbe, this.vbc, this.avalanche.vd];
+  protected override renew(): void {
+    this.load([]);
   }
 
-  override load(d: number[]): void {
+  protected override save(): number[] {
+    return [this.vbe, this.vbc, this.avalanche.vd, this.base.vd, ...this.spikes.save()];
+  }
+
+  protected override load(d: number[]): void {
     this.vbe = d[0] ?? 0;
     this.vbc = d[1] ?? 0;
     this.avalanche.vd = d[2] ?? 0;
+    this.base.vd = d[3] ?? 0;
+    this.spikes.load(d.slice(4));
   }
 
-  override readouts(x: Float64Array): Readouts {
+  protected override readouts(x: Float64Array): Readouts {
     const [ic, ib] = this.currents(x);
     return {
       ic,
@@ -255,6 +503,10 @@ export class Bjt extends Device {
 
 /** Width of the smooth turn-on around the threshold (volts). */
 const SUBTHRESHOLD = 0.08;
+/** The oxide under the gate is some 50 % better than its rating; past that a spark goes through. */
+const GATE_PUNCTURE = 1.5;
+/** A punctured gate leaks into the source (Ω). */
+const R_GATE_LEAK = 50;
 
 /**
  * An enhancement MOSFET, square-law (SPICE level 1) with a smooth turn-on so it switches
@@ -272,6 +524,11 @@ export class Mosfet extends Device {
   private vds = 0;
   private readonly body: Junction;
   readonly gate: CapElement;
+  private readonly idmax: number;
+  private readonly vgsmax: number;
+  /** Drain current as a fraction of its rating. */
+  private readonly load_ = this.gauge(0.1, 1);
+  private readonly spikes: Spikes;
   private sv = -1;
   private readonly id_: number;
   private readonly ig: number;
@@ -286,6 +543,9 @@ export class Mosfet extends Device {
     this.lambda = m.lambda;
     this.body = new Junction({ is: 1e-11, n: 1.2, bv: 1.1 * m.vdsmax, ibv: 1e-3, nbv: 1 });
     this.gate = new CapElement(m.cg);
+    this.idmax = m.idmax;
+    this.vgsmax = m.vgsmax;
+    this.spikes = new Spikes(m.eas, this.gauge(1e-9, 1.5));
     this.id_ = legNames.indexOf('D');
     this.ig = legNames.indexOf('G');
     this.is_ = legNames.indexOf('S');
@@ -323,8 +583,19 @@ export class Mosfet extends Device {
     return [f * cl, this.k * vov * cl * dvov, f * this.lambda];
   }
 
+  /** Conductance from drain to source of a broken one. */
+  private wreck(): number {
+    return this.damage === 'short' ? 1 / R_MELTED : G_OPEN;
+  }
+
   stamp(st: Stamp): void {
     const { d, g, s, p } = this;
+    if (this.damage) {
+      st.g(d, s, this.wreck());
+      this.gate.stamp(st, g, s);
+      if (this.damage === 'gate') st.g(g, s, 1 / R_GATE_LEAK);
+      return;
+    }
     const VGS = st.v(g) - st.v(s);
     const VDS = st.v(d) - st.v(s);
     let vgs = p * VGS;
@@ -364,15 +635,19 @@ export class Mosfet extends Device {
   /** Currents into D, G, S. */
   currents(x: Float64Array): [number, number, number] {
     const { d, g, s, p } = this;
-    const vgs = p * (this.v(x, g) - this.v(x, s));
-    const vds = p * (this.v(x, d) - this.v(x, s));
+    const VGS = this.v(x, g) - this.v(x, s);
+    const VDS = this.v(x, d) - this.v(x, s);
+    let ig = this.gate.current(VGS);
+    if (this.damage) {
+      const id = VDS * this.wreck();
+      if (this.damage === 'gate') ig += VGS / R_GATE_LEAK;
+      return [id, ig, -id - ig];
+    }
+    const vgs = p * VGS;
+    const vds = p * VDS;
     const channel = vds >= 0 ? p * this.ids(vgs, vds)[0] : -p * this.ids(vgs - vds, -vds)[0];
-    const diode =
-      p > 0
-        ? -this.body.current(this.v(x, s) - this.v(x, d))
-        : this.body.current(this.v(x, d) - this.v(x, s));
-    const ig = this.gate.current(this.v(x, g) - this.v(x, s));
-    const idrain = channel + diode;
+    // The body diode points from source to drain (N-channel), or the other way (P-channel).
+    const idrain = channel - p * this.body.current(-vds);
     return [idrain, ig, -idrain - ig];
   }
 
@@ -387,9 +662,61 @@ export class Mosfet extends Device {
     out[this.sv] = this.v(x, this.g) - this.v(x, this.s);
   }
 
-  override accept(x: Float64Array): boolean {
-    this.gate.accept(this.v(x, this.g) - this.v(x, this.s));
-    return false;
+  override accept(x: Float64Array, info: StepInfo): boolean {
+    const vgs = this.v(x, this.g) - this.v(x, this.s);
+    this.gate.accept(vgs);
+    if (info.h > 0 && !this.damage) {
+      if (Math.abs(vgs) > GATE_PUNCTURE * this.vgsmax) {
+        const facts = { ...this.facts(x), volts: Math.abs(vgs), rated: this.vgsmax };
+        this.fail('gate', 'gate-punctured', facts, info.t, 'zap');
+        return true;
+      }
+      const vds = this.p * (this.v(x, this.d) - this.v(x, this.s));
+      this.load_.step(Math.abs(this.currents(x)[0]) / this.idmax, info.h);
+      const { began, tooMuch } = this.spikes.step(-this.body.current(-vds), vds, info.h);
+      if (tooMuch) {
+        this.fail(
+          'short',
+          'transistor-spiked',
+          { ...this.facts(x), volts: this.spikes.volts },
+          info.t,
+          'zap',
+        );
+        return true;
+      }
+      if (began) this.sound('zap');
+    }
+    return this.warm(x, info);
+  }
+
+  protected override overheated(x: Float64Array, t: number): void {
+    this.fail('short', 'transistor-burnt', this.facts(x), t);
+  }
+
+  protected override facts(x: Float64Array): Facts {
+    return {
+      volts: Math.abs(this.v(x, this.d) - this.v(x, this.s)),
+      amps: Math.abs(this.currents(x)[0]),
+      gate: Math.abs(this.v(x, this.g) - this.v(x, this.s)),
+      watts: Math.max(0, this.heat(x)),
+      rated: this.idmax,
+    };
+  }
+
+  override strains(x: Float64Array): Strain[] {
+    if (this.damage) return [];
+    const facts = this.facts(x);
+    return [
+      ...super.strains(x),
+      overCurrent('transistor-overloaded', this.load_, facts, this.idmax),
+      {
+        code: 'gate-over',
+        ratio: facts.gate! / this.vgsmax,
+        now: true,
+        facts: { ...facts, volts: facts.gate!, rated: this.vgsmax },
+      },
+      this.spikes.strain(facts),
+    ];
   }
 
   override heat(x: Float64Array): number {
@@ -397,23 +724,28 @@ export class Mosfet extends Device {
     return id * (this.v(x, this.d) - this.v(x, this.s));
   }
 
-  override setProps(props: Props): boolean {
+  protected override apply(props: Props): boolean {
     return props.model === this.props.model;
   }
 
-  override save(): number[] {
-    return [this.vgs, this.vds, this.body.vd, this.gate.v, this.gate.i];
+  protected override renew(): void {
+    this.load([]);
   }
 
-  override load(d: number[]): void {
+  protected override save(): number[] {
+    return [this.vgs, this.vds, this.body.vd, this.gate.v, this.gate.i, ...this.spikes.save()];
+  }
+
+  protected override load(d: number[]): void {
     this.vgs = d[0] ?? 0;
     this.vds = d[1] ?? 0;
     this.body.vd = d[2] ?? 0;
     this.gate.v = d[3] ?? 0;
     this.gate.i = d[4] ?? 0;
+    this.spikes.load(d.slice(5));
   }
 
-  override readouts(x: Float64Array): Readouts {
+  protected override readouts(x: Float64Array): Readouts {
     const [id] = this.currents(x);
     return {
       id,

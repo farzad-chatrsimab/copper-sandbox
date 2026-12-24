@@ -9,9 +9,11 @@ import {
   numProp,
   type Alloc,
   type DeviceContext,
+  type Facts,
   type Readouts,
   type Stamp,
   type StepInfo,
+  type Strain,
 } from './device';
 import { CapElement, IndElement } from './elements';
 import { G_OPEN, R_CONTACT } from './passive';
@@ -43,6 +45,15 @@ export class Motor extends Device {
   override begin(info: StepInfo): void {
     const { r, k, j, b } = MOTOR;
     const tf = this.loadTorque();
+    if (this.damage) {
+      // Burnt windings: no current, no torque. The rotor coasts to a stop.
+      const d = 1 + (info.h * b) / j;
+      this.alpha = info.dc ? 0 : (this.omega - (info.h * tf) / j) / d;
+      this.beta = 0;
+      this.req = 1 / G_OPEN;
+      this.eeq = 0;
+      return;
+    }
     if (info.dc || info.h <= 0) {
       // Steady state: b·ω = K·i − load.
       this.alpha = -tf / b;
@@ -63,7 +74,11 @@ export class Motor extends Device {
   override accept(x: Float64Array, info: StepInfo): boolean {
     this.omega = this.alpha + this.beta * x[this.k]!;
     if (info.h > 0) this.angle = (this.angle + this.omega * info.h) % (2 * Math.PI);
-    return false;
+    return this.warm(x, info);
+  }
+
+  protected override facts(x: Float64Array): Facts {
+    return { ...super.facts(x), load: numProp(this.props, 'load', 0), rated: MOTOR.volts };
   }
 
   legCurrents(x: Float64Array, out: Float64Array, o: number): void {
@@ -80,21 +95,24 @@ export class Motor extends Device {
     return 2e-3;
   }
 
-  override setProps(props: Props): boolean {
-    this.props = props;
+  protected override apply(): boolean {
     return true;
   }
 
-  override save(): number[] {
+  protected override renew(): void {
+    this.load([]);
+  }
+
+  protected override save(): number[] {
     return [this.omega, this.angle];
   }
 
-  override load(d: number[]): void {
+  protected override load(d: number[]): void {
     this.omega = d[0] ?? 0;
     this.angle = d[1] ?? 0;
   }
 
-  override readouts(x: Float64Array): Readouts {
+  protected override readouts(x: Float64Array): Readouts {
     return { rpm: (this.omega * 60) / (2 * Math.PI), angle: this.angle, amps: x[this.k] ?? 0 };
   }
 }
@@ -117,6 +135,8 @@ export class Relay extends Device {
   private readonly cp = new CapElement(C_COIL);
   private model: RelayModel;
   energized = false;
+  /** Climbs past 1 when the coil has had some current for a while but not enough to pull in. */
+  private readonly weak = this.gauge(0.2, 0.05);
   private timer = 0;
   private si = -1;
   private sv = -1;
@@ -141,9 +161,13 @@ export class Relay extends Device {
   /** Legs: c1, com, nc, c2, no. */
   stamp(s: Stamp): void {
     const [c1, com, nc, c2, no] = this.nodes as [number, number, number, number, number];
-    this.coil.stamp(s, c1, c2);
     this.cp.stamp(s, c1, c2);
-    s.g(c1, c2, 1 / R_COIL_LOSS);
+    if (this.damage) {
+      s.branch(this.coil.k, c1, c2, 1 / G_OPEN, 0);
+    } else {
+      this.coil.stamp(s, c1, c2);
+      s.g(c1, c2, 1 / R_COIL_LOSS);
+    }
     s.g(com, nc, this.energized ? G_OPEN : 1 / R_CONTACT);
     s.g(com, no, this.energized ? 1 / R_CONTACT : G_OPEN);
   }
@@ -162,9 +186,11 @@ export class Relay extends Device {
     this.coil.accept(x, v);
     this.cp.accept(v);
     if (info.h <= 0) return false;
+    if (this.warm(x, info)) return true;
     const rated = this.model.volts / this.model.ohms;
     const i = Math.abs(x[this.coil.k]!);
     const wants = this.energized ? i > DROP_OUT * rated : i >= PULL_IN * rated;
+    this.weak.step(!this.energized && i > DROP_OUT * rated ? 2 : 0, info.h);
     if (wants === this.energized) {
       this.timer = 0;
       return false;
@@ -173,14 +199,32 @@ export class Relay extends Device {
     if (this.timer < (this.energized ? RELEASE_TIME : OPERATE_TIME)) return false;
     this.energized = wants;
     this.timer = 0;
-    this.emit({ kind: 'sound', part: this.id, name: 'relay' });
+    this.sound('relay');
     return true;
+  }
+
+  /** The coil: volts across it, amps through it, and the voltage it is made for. */
+  protected override facts(x: Float64Array): Facts {
+    return {
+      volts: Math.abs(this.vcoil(x)),
+      amps: Math.abs(x[this.coil.k]!),
+      watts: this.heat(x),
+      rated: this.model.volts,
+    };
+  }
+
+  override strains(x: Float64Array): Strain[] {
+    if (this.damage) return [];
+    return [
+      ...super.strains(x),
+      { code: 'relay-weak', ratio: this.weak.value, now: !this.energized, facts: this.facts(x) },
+    ];
   }
 
   legCurrents(x: Float64Array, out: Float64Array, o: number): void {
     const [, com, nc, , no] = this.nodes as [number, number, number, number, number];
     const v = this.vcoil(x);
-    const icoil = x[this.coil.k]! + this.cp.current(v) + v / R_COIL_LOSS;
+    const icoil = x[this.coil.k]! + this.cp.current(v) + (this.damage ? 0 : v / R_COIL_LOSS);
     const vcom = this.v(x, com);
     const inc = (vcom - this.v(x, nc)) * (this.energized ? G_OPEN : 1 / R_CONTACT);
     const ino = (vcom - this.v(x, no)) * (this.energized ? 1 / R_CONTACT : G_OPEN);
@@ -200,19 +244,22 @@ export class Relay extends Device {
     return this.timer > 0 ? 1e-3 : Infinity;
   }
 
-  override setProps(props: Props): boolean {
-    this.props = props;
+  protected override apply(props: Props): boolean {
     this.model = RELAYS[String(props.volts)] ?? RELAYS['5v']!;
     this.coil.l = this.model.henries;
     this.coil.r = this.model.ohms;
     return true;
   }
 
-  override save(): number[] {
+  protected override renew(): void {
+    this.load([]);
+  }
+
+  protected override save(): number[] {
     return [this.coil.i, this.coil.v, this.cp.v, this.cp.i, this.energized ? 1 : 0, this.timer];
   }
 
-  override load(d: number[]): void {
+  protected override load(d: number[]): void {
     this.coil.i = d[0] ?? 0;
     this.coil.v = d[1] ?? 0;
     this.cp.v = d[2] ?? 0;
@@ -221,7 +268,7 @@ export class Relay extends Device {
     this.timer = d[5] ?? 0;
   }
 
-  override readouts(x: Float64Array): Readouts {
+  protected override readouts(x: Float64Array): Readouts {
     return { energized: this.energized ? 1 : 0, amps: x[this.coil.k] ?? 0 };
   }
 }

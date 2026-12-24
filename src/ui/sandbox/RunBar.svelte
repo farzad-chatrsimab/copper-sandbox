@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { formatSI, SPEEDS } from '../../engine';
+  import { SPEEDS } from '../../engine';
   import Icon from '../components/Icon.svelte';
+  import { timeText } from '../describe';
   import { doc } from '../state/doc.svelte';
   import { sim } from '../state/sim.svelte';
 
@@ -12,12 +13,6 @@
   const speedName = (s: number) =>
     s >= 1 ? `${s}×` : s >= 0.1 ? `${s}× slow` : `1/${Math.round(1 / s).toLocaleString()} slow`;
 
-  function fmtTime(t: number): string {
-    if (t < 60) return formatSI(t, 's', 3);
-    const m = Math.floor(t / 60);
-    return `${m} min ${(t - m * 60).toFixed(1)} s`;
-  }
-
   const state = $derived.by(() => {
     if (!sim.powered) return 'Off';
     if (rewound) return 'Rewound';
@@ -27,8 +22,8 @@
   });
 
   function timeAt(i: number): string {
-    if (tl.count < 2) return fmtTime(tl.end);
-    return fmtTime(tl.start + ((tl.end - tl.start) * i) / (tl.count - 1));
+    if (tl.count < 2) return timeText(tl.end);
+    return timeText(tl.start + ((tl.end - tl.start) * i) / (tl.count - 1));
   }
 </script>
 
@@ -105,7 +100,7 @@
     aria-live="off"
     title="Time since the bench was switched on, in the circuit's own time"
   >
-    {sim.powered ? fmtTime(sim.time) : '–'}
+    {sim.powered ? timeText(sim.time) : '–'}
   </span>
   <span class="state" class:live={sim.powered && sim.running && !rewound} class:warn={rewound}>{state}</span>
 

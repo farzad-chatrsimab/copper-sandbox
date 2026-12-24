@@ -7,7 +7,7 @@
  */
 import { compileNetlist, emptyCircuit, type Circuit, type Diagnostic, type Netlist } from '../../engine';
 import { Scene } from '../bench/scene';
-import { History, putItems, type Command, type ItemIds, type Items } from './commands';
+import { History, placeItems, type Command, type ItemIds, type Items } from './commands';
 import { NO_SELECTION, selectionOf, selectionSize, type Selection } from './selection';
 
 class CircuitDoc {
@@ -59,11 +59,11 @@ class CircuitDoc {
   }
 
   /**
-   * Show items in a new state while a drag is still going on: not saved, not an undo step
-   * (the drag records one when it ends, or puts the old state back if it is cancelled).
+   * Show items in another place while a drag is still going on: not saved, not an undo step
+   * (the drag records one when it ends, or puts them back if it is cancelled).
    */
   preview(items: Items): void {
-    putItems(this.circuit, items);
+    placeItems(this.circuit, items);
     this.version++;
   }
 

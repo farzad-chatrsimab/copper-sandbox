@@ -27,6 +27,8 @@ export interface DiodeModel {
   imax: number;
   /** Power rating (W). */
   pmax: number;
+  /** Hottest the junction may get (°C). */
+  tjmax: number;
 }
 
 export const DIODES: Record<string, DiodeModel> = {
@@ -40,6 +42,7 @@ export const DIODES: Record<string, DiodeModel> = {
     nbv: 1,
     imax: 0.3,
     pmax: 0.5,
+    tjmax: 175,
   },
   '1N4001': {
     name: '1N4001 rectifier diode',
@@ -51,6 +54,7 @@ export const DIODES: Record<string, DiodeModel> = {
     nbv: 1,
     imax: 1,
     pmax: 1.5,
+    tjmax: 150,
   },
   '1N5819': {
     name: '1N5819 Schottky diode',
@@ -62,6 +66,7 @@ export const DIODES: Record<string, DiodeModel> = {
     nbv: 1,
     imax: 1,
     pmax: 1.25,
+    tjmax: 125,
   },
 };
 
@@ -80,6 +85,7 @@ export function zenerModel(vz: number): DiodeModel {
     nbv: 1.5,
     imax: 0.5 / vz,
     pmax: 0.5,
+    tjmax: 175,
   };
 }
 
@@ -125,6 +131,7 @@ export function ledDiode(led: LedModel): DiodeModel {
     nbv: 1,
     imax: LED_MAX_CURRENT,
     pmax: 0.1,
+    tjmax: 100,
   };
 }
 
@@ -209,8 +216,12 @@ export interface MosfetModel {
   idmax: number;
   /** Drain-source voltage rating (V). */
   vdsmax: number;
+  /** Gate-source voltage rating (V, either way round). */
+  vgsmax: number;
   /** Power rating without a heatsink (W). */
   pmax: number;
+  /** The energy one voltage spike may dump into it (J), for parts rated to take them. */
+  eas?: number;
   /** Legs left to right, looking at the printed face. */
   pinout: string[];
 }
@@ -225,6 +236,7 @@ export const MOSFETS: Record<string, MosfetModel> = {
     cg: 60e-12,
     idmax: 0.2,
     vdsmax: 60,
+    vgsmax: 20,
     pmax: 0.4,
     pinout: ['S', 'G', 'D'],
   },
@@ -237,7 +249,9 @@ export const MOSFETS: Record<string, MosfetModel> = {
     cg: 1.7e-9,
     idmax: 47,
     vdsmax: 55,
+    vgsmax: 16,
     pmax: 2,
+    eas: 0.21,
     pinout: ['G', 'D', 'S'],
   },
   BS250: {
@@ -249,6 +263,7 @@ export const MOSFETS: Record<string, MosfetModel> = {
     cg: 60e-12,
     idmax: 0.18,
     vdsmax: 45,
+    vgsmax: 20,
     pmax: 0.83,
     pinout: ['D', 'G', 'S'],
   },
@@ -261,7 +276,9 @@ export const MOSFETS: Record<string, MosfetModel> = {
     cg: 1.4e-9,
     idmax: 19,
     vdsmax: 100,
+    vgsmax: 20,
     pmax: 2,
+    eas: 0.43,
     pinout: ['G', 'D', 'S'],
   },
 };

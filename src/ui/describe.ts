@@ -49,6 +49,13 @@ export function partValue(part: PartInstance): string {
   }
 }
 
+/** A moment in the life of the circuit: "40 ms", "5.4 s", "2 min 3.5 s". */
+export function timeText(seconds: number): string {
+  if (seconds < 60) return formatSI(seconds, 's', 3);
+  const m = Math.floor(seconds / 60);
+  return `${m} min ${(seconds - m * 60).toFixed(1)} s`;
+}
+
 /** "R1: Resistor, 220 Ω". */
 export function partTitle(part: PartInstance, label: string): string {
   const def = PART_DEFS[part.type];

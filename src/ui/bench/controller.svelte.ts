@@ -9,11 +9,14 @@
 import { sfx } from '../../audio/sfx';
 import {
   bodyOf,
+  damageOf,
   legsOf,
   PART_DEFS,
   pointKey,
   resolveProps,
+  type FixAction,
   type NoteInstance,
+  type PartChange,
   type PartInstance,
   type Props,
   type Pt,
@@ -45,6 +48,7 @@ import {
 } from '../state/selection';
 import { Camera, DEFAULT_ZOOM, nearestStep, ZOOM_STEPS, type XY } from './camera';
 import {
+  changedParts,
   itemsBounds,
   moveSet,
   newNote,
@@ -683,7 +687,9 @@ export class BenchController {
       case 'part': {
         const s = scene.byId.get(pick.part);
         if (!s) return '';
-        if (sim.powered && !s.part.props.dead) {
+        if (damageOf(s.part.type, s.part.props))
+          return `${partTitle(s.part, s.label)}. It is broken: double-click it to see why.`;
+        if (sim.powered) {
           const hint = HANDS_ON_HINT[s.part.type];
           if (hint) return `${partTitle(s.part, s.label)}. ${hint}`;
         }
@@ -1298,6 +1304,33 @@ export class BenchController {
       notes: items.notes.map((n) => n.id),
     });
     sfx.play('place');
+  }
+
+  // ---------------------------------------------------------------- fixing things
+
+  /** Carry out a fix that was suggested: get a part out of the drawer, or change what is there. */
+  fix(action: FixAction): void {
+    if (action.kind === 'change') return this.change(action.label, action.changes);
+    this.beginPlace(action.type, action.props);
+    sfx.play('select');
+  }
+
+  /** Put new parts in the place of broken ones. */
+  replace(ids: string[]): void {
+    const one = ids.length === 1 ? (this.scene.labels.get(ids[0]!) ?? 'part') : `${ids.length} parts`;
+    this.change(
+      `Replace ${one}`,
+      ids.map((part) => ({ part })),
+    );
+  }
+
+  private change(label: string, changes: PartChange[]): void {
+    this.cancel();
+    const edit = changedParts(doc.circuit, changes);
+    if (!edit) return;
+    doc.run(new ChangeItems(label, edit.before, edit.after));
+    sfx.play('place');
+    this.status = `Done: ${label.charAt(0).toLowerCase()}${label.slice(1)}. Ctrl+Z takes it back.`;
   }
 
   // ---------------------------------------------------------------- selection edits

@@ -5,12 +5,15 @@
  * and speeds across). About 30 frames a second come back: the voltage of every net, the
  * current in every leg, the heat in every part and readings such as a motor's speed. The
  * canvas, the inspector and the run bar show them.
+ *
+ * What breaks while running is written back to the circuit straight away, so a burnt LED is
+ * still burnt after switching off, saving or sharing. Going back in time makes it whole again.
  */
 import { untrack } from 'svelte';
 import { sfx, type SfxName } from '../../audio/sfx';
 import {
   compileNetlist,
-  type DeviceEvent,
+  type BenchEvent,
   type Diagnostic,
   type Netlist,
   type PartInstance,
@@ -47,17 +50,31 @@ class SimSession {
   timeline = $state.raw<TimelineInfo>(NO_TIMELINE);
   /** The latest frame (null while switched off). */
   live = $state.raw<LiveFrame | null>(null);
-  /** Problems the solver ran into while running. */
+  /** What is wrong at this moment: parts pushed too hard, and trouble the solver ran into. */
   runtime = $state.raw<Diagnostic[]>([]);
-  /** What broke since power on (a fuse blew), newest last. */
-  damage = $state.raw<Diagnostic[]>([]);
+  /**
+   * Why parts broke, by part: the latest explanation for each, in the order they went. Kept
+   * after switching off, and after replacing the part (which can be undone).
+   */
+  broken = $state.raw<ReadonlyMap<string, Diagnostic>>(new Map());
   /** Push buttons held down right now. */
   held = $state.raw<ReadonlySet<string>>(new Set());
 
+  /** Told when a part breaks, and why (to show a message, a flash). */
+  readonly onbreak = new Set<(part: string, why: Diagnostic) => void>();
+
   host: SimHost | null = null;
   private stopEffects: (() => void) | null = null;
-  /** Netlists of the versions sent to the runner, until a frame of a newer one arrives. */
+  /** Netlists of the circuits sent to the runner, until a frame of a newer one arrives. */
   private netlists = new Map<number, Netlist>();
+  /** Counts the circuits sent to the runner. */
+  private sent = 0;
+  /** The circuit this run started with: anything older the runner still says is about the last run. */
+  private first = 0;
+  /** The runner has started on this run. */
+  private started = false;
+  /** The last breakage (or repair by rewinding) that is in the circuit here: see the protocol. */
+  private seen = 0;
   private loads = -1;
   private sendTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSound = new Map<string, number>();
@@ -65,6 +82,7 @@ class SimSession {
   /** Follow the document (call once the workbench is on screen). Safe to call twice. */
   start(): void {
     if (this.stopEffects) return;
+    if (this.loads !== doc.loads) this.broken = new Map();
     this.loads = doc.loads;
     this.stopEffects = $effect.root(() => {
       $effect(() => {
@@ -90,7 +108,6 @@ class SimSession {
     if (this.powered) return;
     if (!this.ensureHost()) return;
     this.powered = true;
-    this.damage = [];
     this.runtime = [];
     this.sendCircuit(true);
     this.send({ type: 'speed', speed: this.speed });
@@ -104,6 +121,7 @@ class SimSession {
     this.sendTimer = null;
     if (!this.powered) return;
     this.powered = false;
+    this.started = false;
     this.send({ type: 'pause' });
     for (const id of this.held) this.send({ type: 'input', id, value: 0 });
     this.held = new Set();
@@ -175,7 +193,6 @@ class SimSession {
       this.powerOn();
       return;
     }
-    this.damage = [];
     this.send({ type: 'reset' });
     this.send({ type: 'run' });
     sfx.play('powerOff');
@@ -280,6 +297,7 @@ class SimSession {
         return false;
       }
     }
+    this.seen = 0;
     return true;
   }
 
@@ -292,6 +310,7 @@ class SimSession {
       // A different circuit is on the bench: switch off, as if it were a new bench.
       this.loads = loads;
       this.powerOff(false);
+      this.broken = new Map();
       return;
     }
     if (!this.powered || this.sendTimer) return;
@@ -303,17 +322,26 @@ class SimSession {
   }
 
   private sendCircuit(fresh: boolean): void {
-    const version = doc.version;
-    const netlist = doc.netlist && doc.netlistVersion === version ? doc.netlist : compileNetlist(doc.circuit);
-    this.netlists.set(version, netlist);
-    this.send({ type: 'circuit', circuit: doc.circuit, version, fresh });
+    const checked = doc.netlistVersion === doc.version ? doc.netlist : null;
+    const version = ++this.sent;
+    this.netlists.set(version, checked ?? compileNetlist(doc.circuit));
+    if (fresh) this.first = version;
+    this.send({ type: 'circuit', circuit: doc.circuit, version, fresh, seen: this.seen });
   }
 
   private receive(e: RunnerEvent): void {
+    if (e.type === 'error') {
+      this.running = false;
+      toast(`The simulation stopped: ${e.message}`, 'error', 6000);
+      return;
+    }
+    // Switched off, or still catching up with what it was sent: this is about the last run.
+    if (!this.powered) return;
+    if (e.type === 'frame' && e.status.version >= this.first) this.started = true;
+    if (!this.started) return;
     switch (e.type) {
       case 'frame': {
         const s = e.status;
-        if (!this.powered) return;
         this.running = s.running;
         this.actualSpeed = s.actualSpeed;
         this.time = s.time;
@@ -328,12 +356,13 @@ class SimSession {
       case 'events':
         this.events(e.events);
         return;
+      case 'parts':
+        // Rewound past a breakage (or forward over it again).
+        this.seen = e.seq;
+        for (const p of e.parts) this.write(p.id, p.props);
+        return;
       case 'diagnostics':
         this.runtime = e.diagnostics;
-        return;
-      case 'error':
-        this.running = false;
-        toast(`The simulation stopped: ${e.message}`, 'error', 6000);
         return;
     }
   }
@@ -355,7 +384,16 @@ class SimSession {
     benchSound.update(this.running ? level : 0);
   }
 
-  private events(events: DeviceEvent[]): void {
+  /** The running circuit changed a part for good. Keep that with the circuit. */
+  private write(id: string, props: Props): boolean {
+    const part = this.part(id);
+    if (!part) return false;
+    part.props = { ...part.props, ...props };
+    doc.touchLive();
+    return true;
+  }
+
+  private events(events: BenchEvent[]): void {
     const now = performance.now();
     for (const e of events) {
       if (e.kind === 'sound') {
@@ -365,14 +403,13 @@ class SimSession {
         sfx.play(e.name as SfxName);
         continue;
       }
-      // Damage: the part changed for good (a fuse blew). Keep it with the circuit.
-      const part = doc.circuit.parts.find((p) => p.id === e.part);
-      if (part) {
-        part.props = { ...part.props, ...e.props };
-        doc.touchLive();
-      }
-      this.damage = [...this.damage, e.diagnostic];
-      toast(e.diagnostic.title, 'warn', 5000);
+      this.seen = e.seq;
+      // It may have been taken off the bench while the news was on its way.
+      if (!this.write(e.part, e.props)) continue;
+      const broken = new Map(this.broken);
+      broken.delete(e.part);
+      this.broken = broken.set(e.part, e.diagnostic);
+      for (const tell of this.onbreak) tell(e.part, e.diagnostic);
     }
   }
 
