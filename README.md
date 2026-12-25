@@ -41,8 +41,9 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
   reversed electrolytic pops, a short drains the battery and blows the fuse. Every failure explains itself in plain
   language and suggests a fix worked out from your circuit: _"7.1 V ÷ 20 mA = 355 Ω, and 390 Ω is the next size up."_
   Most fixes are one click, while the circuit keeps running. Rewind to before it happened and the part is whole again.
-- **Measure everything:** a multimeter that behaves like a real one (mistakes included), an oscilloscope, probes and
-  live readouts of voltage, current and power on any part.
+- **Measure everything:** a multimeter that behaves like a real one (measure a battery on its mA setting and the
+  fuse is gone), a two-channel oscilloscope with a big screen, a function generator, voltage flags and current
+  clamps, and live readouts of voltage, current and heat: just point at a part.
 - **Three ways to look:** the breadboard, the schematic, and what the charges are actually doing, plus close-ups of
   the inside of a part.
 - **Share circuits** as a link and remix other people's.
@@ -64,6 +65,8 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 | Pan, zoom, fit                              | Drag the mat (or hold <kbd>Space</kbd>), scroll or pinch, <kbd>0</kbd>                   |
 | Power on and off, pause, step, step back    | <kbd>P</kbd>, <kbd>K</kbd>, <kbd>.</kbd>, <kbd>,</kbd>                                   |
 | Work a button, switch or knob while powered | Press and hold, click, or drag up and down (Shift-drag moves it)                         |
+| Measure                                     | Point at a part, hole or wire while powered; or wire up a multimeter or an oscilloscope  |
+| Set a multimeter, oscilloscope or generator | Click its dial and buttons, scroll over it or its knobs, or use the panel on the right   |
 | Find out why a part broke, and replace it   | **Why?** in the message, the Problems bar under the bench, or double-click the part      |
 
 ## Tech stack
@@ -124,8 +127,8 @@ If you fork the project under a different repository name, change `base` in `vit
 - [x] Phase 3: workbench editor (breadboards, parts drawer, wiring, inspector, undo/redo, save/share)
 - [x] Phase 4: power on (live simulation, current flow, voltage colours, interaction, rewind)
 - [x] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)
-- [ ] Phase 6: instruments and chips (done: bench supply, 555, op-amp, regulators; to do: multimeter, oscilloscope,
-      probes, function generator)
+- [x] Phase 6: instruments and chips (multimeter, oscilloscope, function generator, probes, bench supply, 555,
+      op-amp, regulators)
 - [ ] Phase 7: views (schematic, charges, part close-ups)
 - [ ] Phase 8: learning layers and polish (Field Guide, scenarios, challenges, narration, discoveries)
 

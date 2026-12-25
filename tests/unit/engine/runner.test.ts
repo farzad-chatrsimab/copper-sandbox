@@ -182,4 +182,44 @@ describe('Runner', () => {
     host.send({ type: 'seek', index: 1e6 });
     expect(marks().at(-1)!.props).toEqual({ dead: 'burnt', lost: 5 });
   });
+
+  it('keeps the past when only the view on it changes', () => {
+    const { host, advance, last } = setup();
+    const b = new CircuitBuilder('Scope');
+    b.part('generator', 0, 0, { hz: 50, vpp: 6 }, { id: 'fg' });
+    b.part('scope', 20, 0, { time: 5e-3 }, { id: 'osc' });
+    b.connect('fg', '+', 'osc', '1').connect('fg', '-', 'osc', 'gnd');
+    host.send({ type: 'circuit', circuit: b.circuit, version: 1 });
+    host.send({ type: 'run' });
+    for (let i = 0; i < 20; i++) advance(33);
+    host.send({ type: 'pause' });
+    const { count } = last().status.timeline;
+    // How many volts a square stands for is only how it is drawn…
+    const taller = cloneCircuit(b.circuit);
+    taller.parts.find((p) => p.id === 'osc')!.props.volts1 = 0.5;
+    host.send({ type: 'circuit', circuit: taller, version: 2 });
+    expect(last().status.timeline.count).toBe(count);
+    expect(last().status.version).toBe(2);
+    // …and the trace is still there, for a picture that is drawn anew.
+    expect(last().frame.traces.osc ?? 'as before').toBeTruthy();
+  });
+
+  it('sends the picture of an oscilloscope only when there is a new one', () => {
+    const { host, advance, frames } = setup();
+    const b = new CircuitBuilder('Slow');
+    // Triggers once in half a second: most frames have nothing new to show.
+    b.part('generator', 0, 0, { hz: 2, vpp: 6 }, { id: 'fg' });
+    b.part('scope', 20, 0, { time: 5e-3, mode: 'normal' }, { id: 'osc' });
+    b.connect('fg', '+', 'osc', '1').connect('fg', '-', 'osc', 'gnd');
+    host.send({ type: 'circuit', circuit: b.circuit, version: 1 });
+    host.send({ type: 'run' });
+    for (let i = 0; i < 60; i++) advance(33);
+    const seqs = frames().flatMap((f) =>
+      f.type === 'frame' && f.frame.traces.osc ? [f.frame.traces.osc.seq] : [],
+    );
+    expect(frames().length).toBeGreaterThan(50);
+    expect(seqs.length).toBeGreaterThanOrEqual(3);
+    expect(seqs.length).toBeLessThanOrEqual(6);
+    expect(new Set(seqs).size).toBe(seqs.length);
+  });
 });

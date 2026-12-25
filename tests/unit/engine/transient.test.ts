@@ -396,4 +396,28 @@ describe('transient analysis', () => {
     expect(f.i[sim.netlist.parts[2]!.legBase]).toBeCloseTo(i, 4);
     expect(f.p[2]).toBeCloseTo(i * 1.9, 2);
   });
+
+  it('reports how low and how high every voltage got since the last frame', () => {
+    const { b, ids } = series(ideal(), [
+      ['resistor', { ohms: 1000 }, 'a', 'b'],
+      ['capacitor', { farads: 1e-6 }, 'a', 'b'],
+    ]);
+    const sim = simulate(b);
+    const net = sim.netlist.parts.find((q) => q.id === ids[1])!.legs[0]!.net;
+    // From empty, for about one time constant (1 ms): from 0 V to 63 % of 9 V.
+    const charged = () => 9 * (1 - Math.exp(-sim.t / 1e-3));
+    sim.run(1e-3);
+    const first = sim.frame();
+    expect(first.vLow[net]).toBeLessThan(0.05);
+    expect(first.vHigh[net]).toBeCloseTo(charged(), 1);
+    // The next millisecond starts where that one stopped.
+    sim.run(1e-3);
+    const next = sim.frame();
+    expect(next.vLow[net]).toBeGreaterThan(first.vHigh[net]!);
+    expect(next.vHigh[net]).toBeCloseTo(charged(), 1);
+    // Nothing happened since: just what it is now.
+    const still = sim.frame();
+    expect(still.vLow[net]).toBe(still.v[net]);
+    expect(still.vHigh[net]).toBe(still.v[net]);
+  });
 });

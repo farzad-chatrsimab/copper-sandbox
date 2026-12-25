@@ -399,6 +399,14 @@ describe('the oscilloscope', () => {
     expect(set).toMatchObject({ time: 5e-4, volts1: 2, source: '1', level: 4.5 });
     expect(set.zero1).toBe(-2);
   });
+
+  it('picks a trigger level that can be read, not −970 nV', () => {
+    const signal = (lo: number, hi: number) => ({ lo, hi, mean: (lo + hi) / 2, rms: 1, hz: 50 });
+    expect(autoset(signal(-3.0000019, 3), null).level).toBe(0);
+    expect(autoset(signal(0.017, 4.98), null).level).toBe(2.5);
+    expect(autoset(signal(-0.0412, 0.0598), null).level).toBe(0.01);
+    expect(autoset(null, signal(1, 3)).level).toBe(2);
+  });
 });
 
 describe('flags and clamps', () => {

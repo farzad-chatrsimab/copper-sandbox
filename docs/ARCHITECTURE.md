@@ -149,6 +149,27 @@ shorter ones as its capacitor nears a threshold, so it switches on time. The
 bench supply and the phototransistor use the same `Limiter`; the solar panel is a current made by
 light in parallel with its own junctions.
 
+### Instruments
+
+The instruments are parts like any other, so measuring does to a circuit what it does on a real
+bench (`devices/instruments.ts`). A multimeter on volts is 10 MΩ, and drags down a voltage behind big
+resistors; on mA it is a small resistance and a fuse, which melts across a battery; on ohms it sends a
+small current of its own through whatever is between its leads. An oscilloscope is 1 MΩ and 15 pF at each
+input, and a function generator has 50 Ω inside.
+
+- The **multimeter** smooths what it sees the way a real one does (true RMS on AC, with the square of the
+  voltage averaged over each step), and picks its own range. `meterDisplay` turns the reading into what a
+  6000-count display can show, `OL` included.
+- The **oscilloscope** keeps the lowest and highest voltage of both channels for every column of its
+  screen, so nothing quick falls between two samples. It waits for its trigger level, draws one screen, and
+  starts again; a slow signal rolls by instead. A finished screen is a `Trace`, which the runner only sends
+  when it is a new one. How many volts a square stands for is only a matter of drawing: such `view`
+  properties never touch the simulation, so turning that knob keeps the past to rewind to. `autoset` picks
+  the settings that show a signal, from what the scope measured.
+- The **function generator** jumps at the edges of a square wave, and asks for steps that end exactly there.
+- A **voltage flag** and a **current clamp** aren't in the circuit at all: the bench reads their numbers
+  from the frame, like everything else it draws.
+
 `sim/currents.ts` spreads leg currents along a net's metal (unit resistance per segment:
 exact along chains, sensible around loops), for drawing current flow in any view.
 
@@ -283,6 +304,12 @@ The bench draws a frame in layers (`ui/bench/live.ts`):
 - **Parts** show what they are doing: LEDs and bulbs glow with their current and
   temperature, motors spin at their real speed, buzzers ripple (and sound), held buttons
   sink, relays light up when they pull in.
+- **Instruments** show their readings where they are (`ui/bench/instruments.ts`): digits on the multimeter,
+  traces on the oscilloscope (`ui/bench/scope.ts` draws the same trace on the bench, in the panel and on the
+  big screen), numbers on flags and clamps. Their dials, knobs and buttons are found by position and work by
+  clicking or scrolling. Pointing at anything tells its voltage, current and heat (`ui/bench/readings.ts`);
+  where a voltage goes up and down within one frame, it tells what it moves between instead of an average
+  that means nothing.
 - **Trouble** shows too: a part past its limit glows red, then smokes, and goes with a flash
   (`ui/bench/smoke.ts`). How much it smokes comes from its temperature; the puffs are
   decoration. They stand still while the circuit is paused, and with reduced motion there is
@@ -310,10 +337,12 @@ restarts from zero, and rewinds through the last minute along a timeline of snap
   that changes by itself, the bench's move rules, turning, wire paths, pasting, hit testing,
   the camera, share links and the starter circuits (the first circuit lights its LED at
   about 15 mA), the live view (voltage colours, the same current all the way round a
-  series loop, current direction, dot motion, LED brightness), smoke, and the problem list.
+  series loop, current direction, dot motion, LED brightness), smoke, the instruments (readings against hand
+  calculations, triggering, dials found by position whichever way they lie), and the problem list.
 - **End-to-end tests** (Playwright) boot the app, check the start menu and that settings
   survive a reload, build and undo on the workbench, open a share link, keep the circuit
   across a reload, switch the bench on to read the LED's current from the worker, and burn
-  that LED: read why, carry out the fix, replace it after a reload, and rewind to before it.
+  that LED: read why, carry out the fix, replace it after a reload, and rewind to before it. They blow the
+  fuse of a multimeter and mend it, and let the oscilloscope find a signal by itself.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.
