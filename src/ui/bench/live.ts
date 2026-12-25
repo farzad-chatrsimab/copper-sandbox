@@ -18,11 +18,12 @@ import {
   type SimFrame,
 } from '../../engine';
 import { heatSpec } from '../../engine/parts/heat';
-import { LEDS } from '../../engine/parts/models';
+import { arrayLeds, LEDS } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
 import { color, VOLT_NEGATIVE, VOLT_RAMP } from '../../styles/tokens';
 import { LOD_BLOCKS, type Camera } from './camera';
 import type { Scene } from './scene';
+import { AP, SEGMENT_BARS } from './sprites';
 
 const { VOID, BONE, AMBER, SKY, LIME, INK, BRICK, COPPER } = SLOT;
 
@@ -154,6 +155,9 @@ export interface Segment {
 /** Less than this and no dots move (amps). */
 const QUIET = 2e-6;
 
+/** Parts with nothing to see between their two leads. */
+const SOURCES: ReadonlySet<string> = new Set(['battery', 'supply', 'solar']);
+
 /** Every path current takes: wires, breadboard strips, and through each part. */
 export function segments(scene: Scene, live: LiveFrame): Segment[] {
   const out: Segment[] = [];
@@ -178,7 +182,7 @@ export function segments(scene: Scene, live: LiveFrame): Segment[] {
     });
   });
   for (const p of nl.parts) {
-    if (p.legs.length < 2 || p.type === 'battery') continue;
+    if (p.legs.length < 2 || SOURCES.has(p.type)) continue;
     const at = (l: { x: number; y: number }): Pt => [l.x, l.y];
     if (p.legs.length === 2) {
       out.push({
@@ -350,7 +354,8 @@ export function drawLiveParts(
       glow(ctx, cam, at, 1.5 + hot, BRICK, 0.2 + 0.45 * hot);
       glow(ctx, cam, at, 0.9, COPPER, 0.6 * hot);
     }
-    if (damageOf(part.type, part.props)) continue;
+    // (A light with several LEDs in it goes on with the ones that are left.)
+    if (damageOf(part.type, part.props) && p.type !== 'rgb' && p.type !== 'display') continue;
     switch (p.type) {
       case 'led': {
         const b = ledBrightness(frame.i[p.legBase] ?? 0);
@@ -359,6 +364,46 @@ export function drawLiveParts(
         const dome = onPart(part, 0.5, -1.9);
         glow(ctx, cam, dome, 1.1 + 1.4 * b, slot, 0.35 + 0.5 * b);
         glow(ctx, cam, dome, 0.55, BONE, 0.25 + 0.6 * b);
+        break;
+      }
+      case 'rgb': {
+        // Three colours of light on top of each other mix.
+        const dome = onPart(part, 1.5, -2);
+        let all = 0;
+        ctx.globalCompositeOperation = 'lighter';
+        for (const { leg, led } of arrayLeds(p.type, null)) {
+          const b = ledBrightness(frame.i[p.legBase + p.legs.findIndex((l) => l.name === leg)] ?? 0);
+          if (b > 0) glow(ctx, cam, dome, 1.2 + 1.5 * b, led.slot, 0.3 + 0.55 * b);
+          all = Math.max(all, b);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+        if (all > 0) glow(ctx, cam, dome, 0.45, BONE, 0.2 + 0.4 * all);
+        break;
+      }
+      case 'display': {
+        arrayLeds(p.type, part.props.color).forEach(({ leg, led }, i) => {
+          const b = ledBrightness(frame.i[p.legBase + p.legs.findIndex((l) => l.name === leg)] ?? 0);
+          if (b <= 0) return;
+          const [x, y, w, h] = SEGMENT_BARS[i]!;
+          const a = cam.toScreen(...onPart(part, x / AP, y / AP));
+          const z = cam.toScreen(...onPart(part, (x + w) / AP, (y + h) / AP));
+          glow(ctx, cam, onPart(part, (x + w / 2) / AP, (y + h / 2) / AP), 1.1, led.slot, 0.35 * b);
+          ctx.globalAlpha = 0.35 + 0.65 * b;
+          ctx.fillStyle = color(led.slot);
+          ctx.fillRect(Math.min(a.x, z.x), Math.min(a.y, z.y), Math.abs(z.x - a.x), Math.abs(z.y - a.y));
+          ctx.globalAlpha = 1;
+        });
+        break;
+      }
+      case 'supply': {
+        // A red lamp beside the display: it is holding the current back.
+        if (!r.limiting) break;
+        const at = onPart(part, -4.9, -1.1);
+        const s = cam.toScreen(...at);
+        const size = Math.max(3, Math.round(cam.zoom * 0.35));
+        glow(ctx, cam, at, 1, BRICK, 0.6);
+        ctx.fillStyle = color(BRICK);
+        ctx.fillRect(s.x - size / 2, s.y - size / 2, size, size);
         break;
       }
       case 'bulb': {

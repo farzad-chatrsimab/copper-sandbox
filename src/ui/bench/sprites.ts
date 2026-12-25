@@ -21,7 +21,7 @@ import {
   type PartInstance,
   type Props,
 } from '../../engine';
-import { BATTERIES, LEDS } from '../../engine/parts/models';
+import { BATTERIES, LEDS, SUPPLY } from '../../engine/parts/models';
 import { BAND, SLOT } from '../../styles/palette';
 import { color, onPaletteChange } from '../../styles/tokens';
 
@@ -790,7 +790,278 @@ const drawBattery: DrawFn = (p, X, Y, props) => {
   p.text('-', X(0) - 8, Y(3) + 3, SKY);
 };
 
+/** Where the leads of a power source end, in pixels left of its legs. */
+const SOURCE_LEAD = 10;
+
+/** The two leads of a power source: red to +, blue to −, each ending in a pin. */
+function sourceLeads(p: Painter, X: Axis, Y: Axis, x1: number): void {
+  for (const [y, c] of [
+    [Y(0), BRICK],
+    [Y(3), SKY],
+  ] as const) {
+    p.rect(x1 - 2, y - 2, X(0) - x1 + 2, 4, VOID);
+    p.rect(x1 - 2, y - 1, X(0) - x1 + 1, 2, c);
+    p.rect(X(0) - 3, y - 1, 5, 2, FOG);
+  }
+  p.text('+', X(0) - 8, Y(0) - 8, BRICK);
+  p.text('-', X(0) - 8, Y(3) + 3, SKY);
+}
+
+const drawSupply: DrawFn = (p, X, Y, props) => {
+  const x1 = X(0) - SOURCE_LEAD;
+  const x0 = X(-10) - 4;
+  const y0 = Y(-2) + 1;
+  const h = Y(5) - 1 - y0;
+  sourceLeads(p, X, Y, x1);
+  p.box(x0, y0, x1 - x0, h, STEEL, 2);
+  // The display: volts in large, the current limit below it.
+  p.box(x0 + 5, y0 + 5, 42, 26, VOID, 1, INK);
+  const volts = num(props.volts, 5);
+  const amps = num(props.limit, 0.5);
+  drawText(p.ctx, `${volts.toFixed(volts < 10 ? 2 : 1)}V`, x0 + 8, y0 + 8, color(LIME), 2);
+  p.text(
+    `MAX ${amps < 0.1 ? `${Math.round(amps * 1000)}MA` : `${amps.toFixed(2)}A`}`,
+    x0 + 8,
+    y0 + 23,
+    AMBER,
+  );
+  // Two knobs: how far they are turned shows what they are set to.
+  const knob = (cx: number, share: number): void => {
+    const cy = y0 + h - 11;
+    p.blob(cx - 7, cy - 7, 14, 14, ellipse(14, 14), INK);
+    const a = ((-135 + 270 * Math.min(1, share)) * Math.PI) / 180;
+    for (let r = 1; r < 6; r++)
+      p.px(Math.floor(cx + Math.sin(a) * r), Math.floor(cy - Math.cos(a) * r), BONE);
+  };
+  knob(x0 + 15, volts / SUPPLY.volts);
+  knob(x0 + 37, amps / SUPPLY.amps);
+  // The posts its leads go into.
+  p.box(x1 - 9, Y(0) - 4, 8, 8, BRICK, 2);
+  p.box(x1 - 9, Y(3) - 4, 8, 8, INK, 2);
+};
+
+const drawSolar: DrawFn = (p, X, Y, props) => {
+  const x1 = X(0) - SOURCE_LEAD;
+  const x0 = X(-10) - 4;
+  const y0 = Y(-3) + 1;
+  const w = x1 - x0;
+  const h = Y(6) - 1 - y0;
+  sourceLeads(p, X, Y, x1);
+  p.box(x0, y0, w, h, FOG, 1);
+  // Twelve cells, four by three, each with its thin silver fingers.
+  const cw = Math.floor((w - 6) / 4);
+  const ch = Math.floor((h - 6) / 3);
+  for (let i = 0; i < 12; i++) {
+    const cx = x0 + Math.ceil((w - 4 * cw + 1) / 2) + (i % 4) * cw;
+    const cy = y0 + Math.ceil((h - 3 * ch + 1) / 2) + Math.floor(i / 4) * ch;
+    p.rect(cx, cy, cw - 1, ch - 1, props.dead ? SLATE : INK);
+    if (props.dead) continue;
+    p.rect(cx, cy, cw - 1, 1, SKY);
+    p.rect(cx + Math.floor(cw / 3), cy, 1, ch - 1, SKY);
+    p.rect(cx + Math.floor((2 * cw) / 3), cy, 1, ch - 1, SKY);
+    // A glint from corner to corner.
+    for (let k = 0; k < 5; k++) p.px(cx + 2 + k, cy + ch - 5 - k, k === 2 ? BONE : SKY);
+  }
+  if (props.dead) scorch(p, x0 + 3, y0 + 3, w - 6, h - 6, () => true);
+};
+
+const drawTilt: DrawFn = (p, X, Y, props) => {
+  legs(p, X, Y, [0, 1], Y(0) - 5);
+  const tilted = props.tilted === true;
+  const w = 13;
+  const h = 19;
+  const y0 = Y(0) - 5 - h;
+  const x0 = X(0.5) - Math.ceil(w / 2);
+  // A little can; tilted, its top leans over to the right.
+  const lean = (y: number): number => (tilted ? Math.floor((h - 1 - y) / 2) : 0);
+  const can: Inside = (x, y) => y >= 0 && y < h && roundRect(w, h, 2, 1)(x - lean(y), y);
+  p.blob(x0, y0, w + 10, h, can, COPPER);
+  // A window into it: the ball sits on the two contacts, or has rolled away from them.
+  p.inner(x0, y0, w + 10, h, can, VOID, (x, y) => {
+    const q = x - lean(y);
+    return q >= 3 && q < w - 3 && y >= 4 && y < h - 2;
+  });
+  for (const c of [4, w - 6]) p.rect(x0 + c, y0 + h - 4, 2, 2, FOG);
+  const by = tilted ? 5 : h - 10;
+  p.blob(x0 + lean(by + 3) + (w - 6) / 2 + (tilted ? 1 : 0), y0 + by, 6, 6, ellipse(6, 6), FOG, STEEL);
+};
+
+const drawReed: DrawFn = (p, X, Y, props) => {
+  const span = spanOf(props, 5);
+  p.hlead(X(0) - 1, X(span) + 1, Y(0));
+  const { x0, y0, L } = axialBox(X, Y, span, 34, 8);
+  // A glass tube, see-through, with a strip from either end that overlap in the middle.
+  p.rect(x0 + 1, y0, L - 2, 1, PATINA);
+  p.rect(x0 + 1, y0 + 7, L - 2, 1, PATINA);
+  p.rect(x0, y0 + 1, 1, 6, PATINA);
+  p.rect(x0 + L - 1, y0 + 1, 1, 6, PATINA);
+  p.rect(x0 + 1, y0 + 1, L - 2, 6, MAT);
+  p.rect(x0 + 2, y0 + 1, L - 6, 1, BONE);
+  const mid = x0 + Math.floor(L / 2);
+  const on = props.magnet === true || !!props.dead;
+  p.rect(x0 + 1, y0 + 3, mid + 3 - x0, 1, BONE);
+  p.rect(mid - 3, y0 + (on ? 4 : 5), x0 + L - mid + 2, 1, FOG);
+  if (props.dead) {
+    // Welded together, with soot on the glass.
+    p.rect(mid - 3, y0 + 3, 6, 3, COPPER);
+    for (let x = x0 + 2; x < x0 + L - 2; x++)
+      for (let y = y0 + 1; y < y0 + 7; y++)
+        if (speckle(x, y, 3) && Math.abs(x - mid) < 9 && Math.abs(x - mid) > 2) p.px(x, y, SLATE);
+  }
+  if (props.magnet === true) {
+    p.box(mid - 9, y0 - 11, 9, 9, BRICK, 1);
+    p.box(mid, y0 - 11, 9, 9, SKY, 1);
+    p.ctext('N', mid - 4, y0 - 9, BONE);
+    p.ctext('S', mid + 5, y0 - 9, BONE);
+  }
+};
+
+const drawBridge: DrawFn = (p, X, Y, props) => {
+  for (const [cx, cy] of [
+    [0, 0],
+    [2, 0],
+    [0, 3],
+    [2, 3],
+  ] as const)
+    p.rect(X(cx) - 2, Y(cy) - 3, 4, 6, FOG);
+  const x0 = X(0) - 4;
+  const y0 = Y(0) + 1;
+  const w = X(2) + 4 - x0;
+  const h = Y(3) - 1 - y0;
+  p.box(x0, y0, w, h, props.dead ? SLATE : INK, 1);
+  if (props.dead) return scorch(p, x0, y0, w, h, roundRect(w, h, 1));
+  p.text('+', X(0) - 1, y0 + 3, BONE);
+  p.text('-', X(2) - 1, y0 + 3, BONE);
+  // A little wave at each input: it takes current either way.
+  for (const cx of [X(0) - 2, X(2) - 3])
+    [1, 0, 1, 2, 1].forEach((dy, i) => p.px(cx + i, y0 + h - 8 + dy, BONE));
+};
+
+/** A chip in a DIP-8 package, seen from above: pin 1 bottom left, the notch on the left. */
+const drawDip =
+  (name: string): DrawFn =>
+  (p, X, Y, props) => {
+    for (let c = 0; c < 4; c++)
+      for (const [y, dir] of [
+        [Y(0), 1],
+        [Y(-3), -1],
+      ] as const) {
+        p.rect(X(c) - 2, y - 3, 4, 6, FOG);
+        p.rect(X(c) - 1, y + (dir > 0 ? 0 : -2), 2, 2, STEEL);
+      }
+    const x0 = X(0) - 4;
+    const y0 = Y(-3) + 2;
+    const w = X(3) + 4 - x0;
+    const h = Y(0) - 2 - y0;
+    const shape = roundRect(w, h, 1);
+    p.blob(x0, y0, w, h, shape, props.dead ? SLATE : INK);
+    if (props.dead) {
+      scorch(p, x0, y0, w, h, shape);
+      // Its lid cracked.
+      for (let i = 0; i < 9; i++) p.px(x0 + 11 + i, y0 + 5 + ((i * 5) % 7), VOID);
+      return;
+    }
+    p.inner(x0, y0, w, h, shape, SLATE, (_x, y) => y === 1);
+    p.rect(x0, y0 + h / 2 - 3, 3, 6, VOID);
+    p.rect(x0 + 1, y0 + h / 2 - 2, 1, 4, SLATE);
+    // The dot by pin 1.
+    p.rect(x0 + 3, y0 + h - 5, 2, 2, STEEL);
+    p.ctext(name, x0 + w / 2 + 1, y0 + h / 2 - 2, BONE);
+  };
+
+/** The rounded top and straight sides of an LED, `w` pixels wide. */
+const domeShape =
+  (w: number, h: number): Inside =>
+  (x, y) => {
+    if (x < 0 || x >= w || y < 0 || y >= h) return false;
+    const r = w / 2;
+    return y >= r || (x + 0.5 - r) ** 2 + (y + 0.5 - r) ** 2 <= r * r;
+  };
+
+const drawRgb: DrawFn = (p, X, Y, props) => {
+  // Four legs, spread to the holes; the common one is the longest.
+  p.rect(X(0) - 1, Y(0) - 4, X(3) - X(0) + 2, 1, STEEL);
+  legs(p, X, Y, [0, 1, 2, 3], Y(0) - 4);
+  p.rect(X(1) - 2, Y(0) - 3, 1, 2, FOG);
+  const w = 18;
+  const x0 = X(1.5) - w / 2;
+  const y0 = Y(0) - 23;
+  const dome = domeShape(w, 17);
+  p.blob(x0, y0, w, 17, dome, props.dead ? STEEL : FOG);
+  p.rect(x0 - 1, y0 + 17, w + 2, 2, VOID);
+  p.rect(x0, y0 + 17, w, 1, FOG);
+  if (props.dead) p.inner(x0, y0, w, 17, dome, SLATE, (x, y) => speckle(x, y, 2));
+  // The three little chips inside: a dark one has burned out.
+  const lost = props.dead ? num(props.lost, 7) || 7 : 0;
+  [BRICK, LIME, SKY].forEach((c, i) => p.rect(x0 + 3 + i * 4, y0 + 9, 3, 3, lost & (1 << i) ? VOID : c));
+  if (!props.dead) {
+    p.px(x0 + 5, y0 + 3, BONE);
+    p.px(x0 + 4, y0 + 4, BONE);
+    p.px(x0 + 3, y0 + 6, BONE);
+  }
+};
+
+/** The bars of a 7-segment display (and its dot), in pixels from its first leg: x, y, w, h. */
+export const SEGMENT_BARS: readonly (readonly [number, number, number, number])[] = [
+  [8, -43, 14, 4],
+  [23, -39, 4, 13],
+  [23, -22, 4, 13],
+  [8, -9, 14, 4],
+  [3, -22, 4, 13],
+  [3, -39, 4, 13],
+  [8, -26, 14, 4],
+  [29, -9, 4, 4],
+];
+
+const drawDisplay: DrawFn = (p, X, Y, props) => {
+  const x0 = X(0) - 4;
+  const y0 = Y(-6) - 4;
+  const w = X(4) + 4 - x0;
+  const h = Y(0) + 4 - y0;
+  p.box(x0, y0, w, h, INK, 1);
+  // The pins are underneath: dots show where.
+  for (let c = 0; c < 5; c++) for (const r of [0, -6]) p.rect(X(c) - 1, Y(r) - 1 + (r ? 0 : 1), 2, 2, COPPER);
+  const lost = props.dead ? num(props.lost, 255) || 255 : 0;
+  SEGMENT_BARS.forEach(([x, y, bw, bh], i) => {
+    const gone = lost & (1 << i);
+    p.rect(X(0) + x, Y(0) + y, bw, bh, gone ? VOID : SLATE);
+    if (gone)
+      for (let j = 0; j < bw; j++)
+        for (let k = 0; k < bh; k++) if (speckle(j, k, 3)) p.px(X(0) + x + j, Y(0) + y + k, BROWN);
+  });
+};
+
+const drawPhoto: DrawFn = (p, X, Y, props) => {
+  legs(p, X, Y, [0, 1], Y(0) - 5);
+  const w = 14;
+  const h = 14;
+  const x0 = X(0.5) - w / 2;
+  const y0 = Y(0) - 21;
+  const dome = domeShape(w, h);
+  p.blob(x0, y0, w, h, dome, props.dead ? SLATE : INK);
+  p.rect(x0 - 1, y0 + h, w + 1, 2, VOID);
+  p.rect(x0, y0 + h, w - 1, 1, SLATE);
+  if (props.dead) return scorch(p, x0, y0, w, h, dome);
+  // Its eye, and a glint on the dark plastic.
+  p.rect(x0 + 5, y0 + 8, 4, 3, VIOLET);
+  p.px(x0 + 4, y0 + 3, BONE);
+  p.px(x0 + 3, y0 + 4, BONE);
+  p.px(x0 + 3, y0 + 5, STEEL);
+};
+
 const DRAW: Record<string, DrawFn> = {
+  supply: drawSupply,
+  solar: drawSolar,
+  tilt: drawTilt,
+  reed: drawReed,
+  bridge: drawBridge,
+  regulator: drawTo220,
+  opamp: drawDip('358'),
+  timer: drawDip('555'),
+  rgb: drawRgb,
+  display: drawDisplay,
+  phototransistor: drawPhoto,
+  tmp36: (p, X, Y, props) => drawTo92(p, X, Y, { ...props, model: 'T36' }),
   battery: drawBattery,
   ground: drawGround,
   resistor: drawResistor,
@@ -961,6 +1232,12 @@ export function blockColor(type: string): number {
       return SKY;
     case 'bulb':
       return AMBER;
+    case 'rgb':
+      return VIOLET;
+    case 'solar':
+      return SKY;
+    case 'supply':
+      return STEEL;
     default:
       return SLATE;
   }

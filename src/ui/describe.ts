@@ -18,6 +18,9 @@ export function partValue(part: PartInstance): string {
       return formatSI(num(p.henries), 'H');
     case 'battery':
       return BATTERIES[String(p.kind)]?.name ?? '';
+    case 'supply':
+      return `${formatSI(num(p.volts), 'V')}, up to ${formatSI(num(p.limit), 'A')}`;
+    case 'display':
     case 'led':
       return (LEDS[String(p.color)]?.name ?? '').toLowerCase();
     case 'diode':
@@ -25,6 +28,7 @@ export function partValue(part: PartInstance): string {
     case 'pnp':
     case 'nmos':
     case 'pmos':
+    case 'regulator':
       return String(p.model ?? '');
     case 'zener':
       return `${num(p.volts)} V`;
@@ -38,8 +42,15 @@ export function partValue(part: PartInstance): string {
       return p.on ? 'on' : 'off';
     case 'slide':
       return p.right ? 'slider right' : 'slider left';
+    case 'tilt':
+      return p.tilted ? 'tilted' : 'upright';
+    case 'reed':
+      return p.magnet ? 'magnet nearby' : 'no magnet';
+    case 'solar':
+    case 'phototransistor':
     case 'ldr':
       return formatSI(num(p.lux), 'lx');
+    case 'tmp36':
     case 'ntc':
       return `${num(p.celsius)} °C`;
     case 'breadboard':

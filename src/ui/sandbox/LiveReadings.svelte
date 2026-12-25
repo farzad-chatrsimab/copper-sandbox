@@ -45,6 +45,12 @@
     vbe: { label: 'Base to emitter', show: (v) => formatSI(v, 'V') },
     id: { label: 'Drain current', show: (v) => formatSI(v, 'A') },
     vgs: { label: 'Gate to source', show: (v) => formatSI(v, 'V') },
+    limiting: { label: 'Holding the current back', show: (v) => (v ? 'Yes: it is at its limit' : 'No') },
+    regulated: null, // the same as at its output
+    tripped: { label: 'Switched itself off', show: (v) => (v ? 'Yes: too hot' : 'No') },
+    high: { label: 'Its output is', show: (v) => (v ? 'High' : 'Low') },
+    signal: null,
+    most: { label: 'This light lets through about', show: (v) => formatSI(v, 'A') },
     vds: { label: 'Drain to source', show: (v) => formatSI(v, 'V') },
   };
 

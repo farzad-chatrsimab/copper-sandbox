@@ -24,6 +24,7 @@ import {
   type Rot,
   type WireInstance,
 } from '../../engine';
+import { SUPPLY } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
 import { partTitle } from '../describe';
 import {
@@ -102,7 +103,7 @@ type Mode =
 type PressMode = { kind: 'press'; screen: XY; world: XY; pick: Pick; shift: boolean; touch: boolean };
 
 /** Parts you can work by hand while the circuit runs. */
-const HANDS_ON = new Set(['button', 'pot', 'switch', 'slide']);
+const HANDS_ON = new Set(['button', 'pot', 'switch', 'slide', 'tilt', 'reed']);
 
 /** What the pointer can do to a part while the circuit runs. */
 const HANDS_ON_HINT: Record<string, string> = {
@@ -110,7 +111,13 @@ const HANDS_ON_HINT: Record<string, string> = {
   switch: 'Click to flip it. (Drag to move it.)',
   slide: 'Click to slide it across. (Drag to move it.)',
   pot: 'Drag up or down, or scroll, to turn the knob. (Shift-drag to move it.)',
+  tilt: 'Click to tilt it, or to set it upright again. (Drag to move it.)',
+  reed: 'Click to bring a magnet near, or to take it away. (Drag to move it.)',
+  supply: 'Scroll over it to turn its voltage up or down.',
   ldr: 'Scroll over it to shine more or less light on it.',
+  solar: 'Scroll over it to shine more or less light on it.',
+  phototransistor: 'Scroll over it to shine more or less light on it.',
+  tmp36: 'Scroll over it to warm it up or cool it down.',
   ntc: 'Scroll over it to warm it up or cool it down.',
 };
 
@@ -290,6 +297,14 @@ export class BenchController {
       const on = !part.props.on;
       sim.setLive(id, { on });
       this.status = `${label} is ${on ? 'on' : 'off'}.`;
+    } else if (part.type === 'tilt') {
+      const tilted = !part.props.tilted;
+      sim.setLive(id, { tilted });
+      this.status = `${label} is ${tilted ? 'tilted: its ball rolled off the contacts' : 'upright again'}.`;
+    } else if (part.type === 'reed') {
+      const magnet = !part.props.magnet;
+      sim.setLive(id, { magnet });
+      this.status = `${magnet ? 'A magnet is near' : 'No magnet near'} ${label}.`;
     } else {
       const right = !part.props.right;
       sim.setLive(id, { right });
@@ -317,6 +332,14 @@ export class BenchController {
         this.status = `${label} knob: ${Math.round(turn * 100)} %.`;
         return true;
       }
+      case 'supply': {
+        const volts = Math.min(SUPPLY.volts, Math.max(0, Number(part.props.volts ?? 5) + (up ? 0.5 : -0.5)));
+        sim.setLive(part.id, { volts });
+        this.status = `${label} is set to ${volts} V.`;
+        return true;
+      }
+      case 'solar':
+      case 'phototransistor':
       case 'ldr': {
         const lux = Math.min(100000, Math.max(0.1, Number(part.props.lux ?? 300) * (up ? 1.5 : 1 / 1.5)));
         const rounded = Number(lux.toPrecision(2));
@@ -324,8 +347,10 @@ export class BenchController {
         this.status = `Light on ${label}: ${rounded} lx.`;
         return true;
       }
+      case 'tmp36':
       case 'ntc': {
-        const celsius = Math.min(150, Math.max(-40, Number(part.props.celsius ?? 25) + (up ? 5 : -5)));
+        const most = part.type === 'ntc' ? 150 : 125;
+        const celsius = Math.min(most, Math.max(-40, Number(part.props.celsius ?? 25) + (up ? 5 : -5)));
         sim.setLive(part.id, { celsius });
         this.status = `${label} is at ${celsius} °C.`;
         return true;
@@ -914,7 +939,7 @@ export class BenchController {
         const s = scene.byId.get(l.part);
         const leg = s?.legs[l.leg];
         if (!s || !leg) continue;
-        if (s.part.type === 'battery') return leg.name === '+' ? '+' : '-';
+        if (['battery', 'supply', 'solar'].includes(s.part.type)) return leg.name === '+' ? '+' : '-';
         if (s.part.type === 'ground') return '-';
       }
       return null;
