@@ -1,10 +1,12 @@
 /** Device models by part type. */
 import type { CompiledPart } from '../netlist';
+import { OpAmp, Regulator, TempSensor, Timer } from './chips';
 import type { Device, DeviceEvent } from './device';
 import { Motor, Relay } from './electromech';
+import { LedArray, PhotoTransistor, SolarPanel } from './light';
 import { Bulb, Button, Capacitor, Fuse, Inductor, Ldr, Ntc, Pot, Resistor, Switch } from './passive';
-import { Bjt, Diode, Mosfet } from './semis';
-import { Battery } from './sources';
+import { Bjt, Bridge, Diode, Mosfet } from './semis';
+import { Battery, Supply } from './sources';
 
 export type { Device, DeviceEvent, Facts, Fault, PartSound, Strain } from './device';
 
@@ -28,6 +30,8 @@ export function createDevice(
       return new Pot(ctx);
     case 'switch':
     case 'slide':
+    case 'tilt':
+    case 'reed':
       return new Switch(ctx);
     case 'button':
       return new Button(ctx);
@@ -42,11 +46,30 @@ export function createDevice(
       return new Inductor(ctx);
     case 'battery':
       return new Battery(ctx);
+    case 'supply':
+      return new Supply(ctx);
+    case 'solar':
+      return new SolarPanel(ctx);
     case 'diode':
     case 'zener':
     case 'led':
     case 'buzzer':
       return new Diode(ctx);
+    case 'rgb':
+    case 'display':
+      return new LedArray(ctx, legNames);
+    case 'bridge':
+      return new Bridge(ctx);
+    case 'phototransistor':
+      return new PhotoTransistor(ctx);
+    case 'regulator':
+      return new Regulator(ctx, legNames);
+    case 'opamp':
+      return new OpAmp(ctx, legNames);
+    case 'timer':
+      return new Timer(ctx, legNames);
+    case 'tmp36':
+      return new TempSensor(ctx, legNames);
     case 'npn':
     case 'pnp':
       return new Bjt(ctx, legNames);

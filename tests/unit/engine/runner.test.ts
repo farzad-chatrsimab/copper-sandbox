@@ -151,4 +151,35 @@ describe('Runner', () => {
     host.send({ type: 'step', seconds: 0.01 });
     expect(leg(last())).toBeCloseTo(0.01, 4);
   });
+
+  it('keeps track of lights that burn out one after the other, there and back', () => {
+    const { host, events, advance } = setup();
+    const b = new CircuitBuilder();
+    const ps = b.part('supply', 0, 0, { volts: 9, limit: 3 });
+    const led = b.part('rgb', 10, 0, {}, { id: 'led' });
+    const [r1, r2] = [b.part('resistor', 20, 0, { ohms: 10 }), b.part('resistor', 30, 0, { ohms: 45 })];
+    b.connect(ps, '+', r1, 'a').connect(r1, 'b', led, 'r').connect(led, 'com', ps, '-');
+    b.connect(ps, '+', r2, 'a').connect(r2, 'b', led, 'b');
+    host.send({ type: 'circuit', circuit: b.circuit, version: 1 });
+    host.send({ type: 'run' });
+    for (let i = 0; i < 90; i++) advance(33);
+    const broke = events
+      .flatMap((e) => (e.type === 'events' ? e.events : []))
+      .filter((e) => e.kind === 'damage');
+    const lights = broke.filter((e) => e.part === 'led');
+    expect(lights.map((e) => e.props)).toEqual([
+      { dead: 'burnt', lost: 1 },
+      { dead: 'burnt', lost: 5 },
+    ]);
+    expect(lights.map((e) => e.diagnostic.title)).toEqual([
+      "LED1's red light burned out",
+      "LED1's blue light burned out",
+    ]);
+    const marks = () =>
+      events.flatMap((e) => (e.type === 'parts' ? e.parts : [])).filter((p) => p.id === 'led');
+    host.send({ type: 'seek', index: 0 });
+    expect(marks().at(-1)!.props).toEqual({ dead: '', lost: 0 });
+    host.send({ type: 'seek', index: 1e6 });
+    expect(marks().at(-1)!.props).toEqual({ dead: 'burnt', lost: 5 });
+  });
 });

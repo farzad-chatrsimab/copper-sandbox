@@ -9,7 +9,7 @@
  * give up is above the limit the maker promises, so those numbers are round ones.
  */
 import type { Props } from '../types';
-import { BJTS, DIODES, MOSFETS, RELAYS } from './models';
+import { BJTS, DIODES, MOSFETS, PHOTO, RELAYS } from './models';
 
 export interface HeatSpec {
   /** Thermal resistance to the air around it (°C per watt). */
@@ -102,6 +102,31 @@ export function heatSpec(type: string, props: Props): HeatSpec | null {
     case 'speaker':
       // A half-watt voice coil.
       return { rth: 100, tau: 4, max: 75, smoke: 150, fail: 200 };
+    case 'rgb':
+    case 'display':
+      // Each light in it, like a 5 mm LED on its own.
+      return heatSpec('led', {});
+    case 'bridge':
+      // DF04M: 40 °C/W on its bit of board, 150 °C.
+      return silicon(125 / 40, 150, 4);
+    case 'phototransistor':
+      return silicon(PHOTO.pmax, 100, 1);
+    case 'solar':
+      // About 65 × 65 mm of panel in still air, both sides.
+      return { rth: 12, tau: 60, max: 85, smoke: 130, fail: 160 };
+    case 'reed':
+      // Tiny contacts: made to carry about an amp, and welded by twice that.
+      return { rth: 800, tau: 0.5, max: 105, smoke: 250, fail: 300 };
+    case 'regulator':
+      // A TO-220 without a heatsink: 50 °C/W.
+      return { rth: 50, tau: 10, max: 150, smoke: 175, fail: 200 };
+    case 'opamp':
+    case 'timer':
+      // Plastic DIP-8: 85 °C/W.
+      return { rth: 85, tau: 5, max: 150, smoke: 175, fail: 200 };
+    case 'tmp36':
+      // TO-92.
+      return { rth: 162, tau: 2, max: 150, smoke: 175, fail: 200 };
     case 'ldr':
       // GL5528: 0.1 W.
       return { rth: 500, tau: 3, max: 75, smoke: 120, fail: 150 };

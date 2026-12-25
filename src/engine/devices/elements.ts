@@ -4,7 +4,7 @@
  * one time step.
  */
 import { VT } from '../parts/models';
-import { expLim, pnjlim, type Stamp, type StepInfo } from './device';
+import { expLim, pnjlim, type Alloc, type Stamp, type StepInfo } from './device';
 
 export interface JunctionParams {
   is: number;
@@ -81,6 +81,108 @@ export class Junction {
 
   current(v: number): number {
     return this.eval(v, 0)[0];
+  }
+}
+
+/** The voltage of a node in a solution. */
+const volt = (x: Float64Array, node: number): number => (node >= 0 ? x[node]! : 0);
+
+/** A real diode: a junction with resistance in series, for parts that have several inside. */
+export class SeriesDiode {
+  readonly j: Junction;
+  private m = -1;
+
+  constructor(private model: JunctionParams & { rs: number }) {
+    this.j = new Junction(model);
+  }
+
+  set(model: JunctionParams & { rs: number }): void {
+    this.model = model;
+    this.j.set(model);
+  }
+
+  setup(alloc: Alloc): void {
+    this.m = alloc.node();
+  }
+
+  /** From node a (anode) to node k (cathode). `open`: burnt through. */
+  stamp(s: Stamp, a: number, k: number, open = false): void {
+    s.g(a, this.m, 1 / this.model.rs);
+    if (open) s.g(this.m, k, LEAK);
+    else this.j.stamp(s, this.m, k);
+  }
+
+  current(x: Float64Array, a: number): number {
+    return (volt(x, a) - x[this.m]!) / this.model.rs;
+  }
+}
+
+/** What a gap still lets through: 1 GΩ. */
+const LEAK = 1e-9;
+
+/**
+ * Something that gives (or lets through) current freely up to a limit, and hardly any more past
+ * it. Written as a voltage lost for a current, in straight pieces, which Newton-Raphson walks
+ * along without trouble however steep they are.
+ */
+export class Limiter {
+  constructor(
+    /** Resistance below the limits (Ω). */
+    public ro: number,
+    /** The limits: forwards, and backwards (both positive, A). */
+    public most: number,
+    public least: number,
+    /** Resistance past each limit (Ω). */
+    public steep: number,
+    public steepBack = steep,
+  ) {}
+
+  /** The piece the current is on: the voltage lost is `r · i + e`. */
+  piece(i: number): { r: number; e: number } {
+    if (i > this.most) return { r: this.steep, e: (this.ro - this.steep) * this.most };
+    if (i < -this.least) return { r: this.steepBack, e: (this.steepBack - this.ro) * this.least };
+    return { r: this.ro, e: 0 };
+  }
+}
+
+/** Part of an output's voltage: so many volts for every volt at a node. */
+export type Term = [node: number, gain: number];
+
+/**
+ * The output of a chip. It wants to be at some voltage, and takes the current for that from the
+ * chip's + supply (or sinks it into its −), as far as its limits go.
+ */
+export class Output {
+  private k = -1;
+
+  constructor(readonly limit: Limiter) {}
+
+  setup(alloc: Alloc): void {
+    this.k = alloc.branch();
+  }
+
+  /** v(out) = the sum of the terms + `volts` − `ohms`·i − what the limiter takes. */
+  stamp(s: Stamp, out: number, hi: number, lo: number, terms: Term[], volts: number, ohms = 0): void {
+    const { k } = this;
+    const i = s.x[k]!;
+    s.add(out, k, -1);
+    s.add(i >= 0 ? hi : lo, k, 1);
+    const { r, e } = this.limit.piece(i);
+    s.add(k, out, 1);
+    for (const [node, gain] of terms) s.add(k, node, -gain);
+    s.add(k, k, r + ohms);
+    s.rhs(k, volts - e);
+  }
+
+  /** Switched off: next to nothing comes out. */
+  open(s: Stamp, out: number, lo: number): void {
+    s.add(this.k, this.k, 1);
+    s.g(out, lo, LEAK);
+  }
+
+  /** Current coming out (A). */
+  current(x: Float64Array): number {
+    return x[this.k]!;
   }
 }
 

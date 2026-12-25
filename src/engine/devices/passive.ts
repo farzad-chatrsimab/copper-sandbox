@@ -20,6 +20,8 @@ import { CapElement, IndElement, SAVED } from './elements';
 
 /** A closed switch contact: about 20 mΩ. */
 export const R_CONTACT = 0.02;
+/** The thin contacts of a reed switch: about 100 mΩ. */
+const R_REED = 0.1;
 /** An open switch or a burnt-out part still leaks a little: 1 GΩ. */
 export const G_OPEN = 1e-9;
 /** A part that melted into a short: about half an ohm. */
@@ -179,8 +181,37 @@ export class Pot extends Device {
 
 // ------------------------------------------------------------------ switches
 
-/** On/off toggle switch (2 legs) and slide switch (3 legs, common in the middle). */
+/**
+ * On/off toggle switch (2 legs), slide switch (3 legs, common in the middle), and switches that
+ * something else works: a tilt switch (a ball that rolls off its contacts) and a reed switch
+ * (two springy strips that a magnet pulls together).
+ */
 export class Switch extends Device {
+  private closed(): boolean {
+    switch (this.type) {
+      case 'tilt':
+        return this.props.tilted !== true;
+      case 'reed':
+        return this.props.magnet === true || this.damage === 'short';
+      default:
+        return this.props.on === true;
+    }
+  }
+
+  /** Conductance of a two-legged one. */
+  private g(): number {
+    return this.closed() ? 1 / (this.type === 'reed' ? R_REED : R_CONTACT) : G_OPEN;
+  }
+
+  override heat(x: Float64Array): number {
+    if (this.type !== 'reed') return 0;
+    return (this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!)) ** 2 * this.g();
+  }
+
+  protected override overheated(x: Float64Array, t: number): void {
+    this.fail('short', 'reed-welded', this.facts(x), t, 'zap');
+  }
+
   stamp(s: Stamp): void {
     const n = this.nodes;
     if (this.type === 'slide') {
@@ -188,7 +219,7 @@ export class Switch extends Device {
       s.g(n[1]!, n[0]!, right ? G_OPEN : 1 / R_CONTACT);
       s.g(n[1]!, n[2]!, right ? 1 / R_CONTACT : G_OPEN);
     } else {
-      s.g(n[0]!, n[1]!, this.props.on === true ? 1 / R_CONTACT : G_OPEN);
+      s.g(n[0]!, n[1]!, this.g());
     }
   }
 
@@ -203,7 +234,7 @@ export class Switch extends Device {
       out[o + 1] = -ia - ib;
       out[o + 2] = ib;
     } else {
-      const i = (this.v(x, n[0]!) - this.v(x, n[1]!)) * (this.props.on === true ? 1 / R_CONTACT : G_OPEN);
+      const i = (this.v(x, n[0]!) - this.v(x, n[1]!)) * this.g();
       out[o] = i;
       out[o + 1] = -i;
     }

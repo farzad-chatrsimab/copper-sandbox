@@ -9,7 +9,6 @@
 import { cloneCircuit } from '../circuit';
 import { explainDamage, Monitor } from '../diagnose';
 import { compileNetlist, type Netlist } from '../netlist';
-import { damageOf, damageProps } from '../parts/damage';
 import { Simulator, type SimSnapshot } from '../sim/simulator';
 import type { Circuit, Props } from '../types';
 import {
@@ -354,8 +353,11 @@ export class Runner {
     const parts: { id: string; props: Props }[] = [];
     for (const part of this.circuit?.parts ?? []) {
       const d = this.sim?.device(part.id);
-      if (!d || d.damage === damageOf(part.type, part.props)) continue;
-      parts.push({ id: part.id, props: damageProps(part.type, d.damage) });
+      if (!d) continue;
+      const props = d.wreckage();
+      // (A mark that isn't there means the same as an empty one.)
+      if (Object.entries(props).every(([k, v]) => (part.props[k] || 0) === (v || 0))) continue;
+      parts.push({ id: part.id, props });
     }
     if (!parts.length) return;
     const seq = ++this.seq;

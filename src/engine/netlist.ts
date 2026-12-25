@@ -422,7 +422,12 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
     // Legs that lead to no other part.
     const dead = (net: number) => nl.nets[net]!.legs.every((l) => l.part === part.index);
     const loose = part.legs.filter((l) => dead(l.net));
-    const looseRequired = loose.filter((l) => !l.optional);
+    const def = part.def.legs(part.props);
+    const isLoose = (name: string) => loose.some((l) => l.name === name);
+    const looseRequired = loose.filter((l) => {
+      const { optional, goesWith } = def[part.legs.indexOf(l)]!;
+      return goesWith ? !isLoose(goesWith) : !optional;
+    });
     const joined = wronglyJoined(part, (l) => !looseRequired.length && !loose.includes(l));
     if (loose.length === part.legs.length) unplugged.add(part);
     if (unplugged.has(part) && !joined) {
@@ -456,7 +461,21 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
     ];
     const place = where(a.net);
     const via = place ? `the metal strip under ${place}` : 'a wire';
-    if (part.type === 'battery') {
+    if (part.type === 'supply' || part.type === 'solar') {
+      const supply = part.type === 'supply';
+      out.push({
+        code: 'source-short',
+        severity: 'warning',
+        title: `${part.label} is short-circuited`,
+        detail: `${part.label}'s + and − are joined directly by ${via}. ${
+          supply
+            ? 'It limits its current, so nothing burns, but its voltage drops to nothing.'
+            : "A solar panel doesn't mind that, but it leaves no voltage for anything else."
+        }`,
+        fix: 'Move one of the wires so + and − only meet through the parts of your circuit.',
+        parts: [part.id],
+      });
+    } else if (part.type === 'battery') {
       out.push({
         code: 'battery-short',
         severity: 'error',

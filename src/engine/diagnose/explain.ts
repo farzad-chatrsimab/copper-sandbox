@@ -6,7 +6,6 @@
  */
 import type { CompiledPart } from '../netlist';
 import { damageOf, damageProps, damageText } from '../parts/damage';
-import { heatSpec } from '../parts/heat';
 import {
   BATTERIES,
   BJTS,
@@ -19,40 +18,26 @@ import {
   MOSFETS,
   MOTOR,
   RELAYS,
+  SUPPLY,
 } from '../parts/models';
-import type { Diagnostic, FixAction, PartChange, Props, Severity } from '../types';
+import type { Diagnostic, FixAction, PartChange, Props } from '../types';
 import { eValues } from '../units';
 import { Case, type Read, type ResistorFix } from './case';
+import {
+  bridge,
+  chip,
+  lights,
+  lightsBackwards,
+  phototransistor,
+  reed,
+  regulatorHot,
+  regulatorStarved,
+  solar,
+} from './chips';
+import { f, hot, outlook, resistorAt, share, type Explain, type Explanation } from './common';
 import { busiest, followCurrent, inSeries, sideBySide } from './trace';
 import { EXTRA, type Change, type Harm } from './whatif';
-import { A, V, W, an, celsius, list, named, ohm, rating, ratingFor } from './words';
-
-interface Explanation {
-  title: string;
-  detail: string;
-  fix?: string;
-  actions?: FixAction[];
-  severity?: Severity;
-  /** Everyone involved, if it isn't just the one part. */
-  parts?: string[];
-}
-
-type Explain = (c: Case, code: string) => Explanation | null;
-
-const f = (c: Case, key: string): number => c.facts[key] ?? 0;
-
-/** Where the heat is heading, for a part that is still alive. */
-function outlook(c: Case): string {
-  const spec = heatSpec(c.part.type, c.part.props);
-  const final = f(c, 'settles');
-  if (c.broken || !spec || !final) return '';
-  if (final > spec.fail) return ' Like this it gets hotter and hotter until it burns out.';
-  return ` It will settle at about ${celsius(final)}, ${
-    final > spec.smoke ? 'hot enough to smoke' : `and it's made for ${celsius(spec.max)} at most`
-  }.`;
-}
-
-const hot = (c: Case, broke = 'burned out'): string => `${c.name} ${c.say(broke, 'is overheating')}`;
+import { A, V, W, an, list, named, ohm, rating, ratingFor } from './words';
 
 // ------------------------------------------------------------------ LEDs
 
@@ -61,17 +46,11 @@ const isLed = (p: CompiledPart): boolean => p.type === 'led';
 /** The resistor these LEDs (one, or several in a row) need, with the sum that gives it. */
 function ledResistor(c: Case, r: ResistorFix, leds: CompiledPart[]): string {
   const take = leds.reduce((v, p) => v + LEDS[String(p.props.color)]!.vf, 0);
-  // Worked out from the rounded number people see, so they can check it on a calculator.
-  const left = Number((r.exact * LED_RATED_CURRENT).toPrecision(2));
-  const exact = left / LED_RATED_CURRENT;
-  const size =
-    Math.abs(r.ohms / exact - 1) < 1e-6
-      ? ''
-      : `, and ${ohm(r.ohms)} is the ${r.ohms > exact * 1.02 ? 'next size up' : 'closest size'}`;
+  const { left, sum } = share(r);
   return (
     `${c.advise(r, leds.length > 1 ? 'in series with them' : undefined)}. At a healthy ${A(LED_RATED_CURRENT)} the ${leds.length > 1 ? 'LEDs take' : 'LED takes'} ${V(take)} ` +
     `and ${leds.length > 1 ? 'leave' : 'leaves'} ${V(left)} for the resistor: ` +
-    `${V(left)} ÷ ${A(LED_RATED_CURRENT)} = ${ohm(exact)}${size}.`
+    `${sum}.`
   );
 }
 
@@ -393,10 +372,6 @@ const strain =
   (c: Case, max: number): Read =>
   (t) =>
     Math.max(Math.abs(t.amps(c.id, loadLeg(c))) / max, t.heatLoad(c.id));
-
-/** The resistor in series with one leg, if there is one. */
-const resistorAt = (c: Case, leg: string): CompiledPart | null =>
-  inSeries(c.scene.netlist, c.part, c.leg(leg)).find((p) => p.type === 'resistor') ?? null;
 
 /** Something in front of a base that lets in far too much (and at the collector, if need be). */
 function baseResistor(c: Case, icmax: number): { fix: string; actions?: FixAction[] } {
@@ -788,6 +763,14 @@ const motor: Explain = (c) => {
       actions.push(c.change(`Change ${supply.label} to 2 × AA`, [swap]));
     }
   }
+  const bench = c.scene.netlist.parts.find((p) => p.type === 'supply');
+  if (bench && !supply && f(c, 'volts') > MOTOR.volts * 1.4) {
+    const down = { part: bench.id, props: { volts: MOTOR.volts } };
+    if (copes(down)) {
+      tips.push(`It is a ${V(MOTOR.volts)} motor: turn ${bench.label} down.`);
+      actions.push(c.change(`Set ${bench.label} to ${V(MOTOR.volts)}`, [down]));
+    }
+  }
   return {
     title: hot(c),
     detail:
@@ -856,7 +839,7 @@ const relayWeak: Explain = (c) => {
 // ------------------------------------------------------------------ power
 
 /** Parts that carry current without holding it back. */
-const THROUGH = ['switch', 'slide', 'button', 'fuse', 'battery'];
+const THROUGH = ['switch', 'slide', 'button', 'tilt', 'reed', 'fuse', 'battery', 'supply', 'solar'];
 
 /** Who the current went through, apart from switches and the like. */
 function culprits(c: Case): { path: CompiledPart[]; shorts: CompiledPart[] } {
@@ -1066,6 +1049,60 @@ const overloaded: Explain = (c) => {
   };
 };
 
+/** The limits people would set a bench supply to (A). */
+const LIMITS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 1.5, 2, SUPPLY.amps];
+
+const limiting: Explain = (c) => {
+  // A plain short across it has its own message (see ../netlist).
+  if (c.part.legs[0]!.net === c.part.legs[1]!.net) return null;
+  const limit = f(c, 'limit');
+  const { path, shorts } = culprits(c);
+  const told = {
+    severity: 'info' as const,
+    title: `${c.name} is holding the current back`,
+    detail:
+      `The circuit wants more than the ${A(limit)} it is set to, so it only gives ${V(f(c, 'volts'))} instead of ${V(f(c, 'set'))}. ` +
+      (!path.length
+        ? 'Nothing but wire is in the way of the current: that is a short circuit.'
+        : shorts.length
+          ? `${melted(shorts)}.`
+          : `Most of it goes through ${list(path.map(named))}.`),
+  };
+  if (!path.length) return { ...told, fix: 'Find the shortcut and put a part in the way.' };
+  if (shorts.length)
+    return {
+      ...told,
+      fix: `Replace ${names(shorts)}, after dealing with what broke ${shorts.length > 1 ? 'them' : 'it'}.`,
+    };
+  // With the limit out of the way: who would get hurt, and if nobody, how much is it?
+  const open = c.scene.try([{ part: c.id, props: { limit: SUPPLY.amps } }]);
+  const hurt = open.harm();
+  const next = hurt && sequel(hurt, () => ({ changes: [], label: '', words: '' }));
+  if (next)
+    return {
+      ...told,
+      detail: `${told.detail} That is just as well: more would break ${next.who}. ${next.detail}`,
+      fix: next.fix,
+      actions: next.actions,
+    };
+  const enough = LIMITS.find((amps) => {
+    if (amps <= limit) return false;
+    const t = c.scene.try([{ part: c.id, props: { limit: amps } }]);
+    return t.settle() && Math.abs(t.amps(c.id, '+')) < 0.95 * amps;
+  });
+  return {
+    ...told,
+    ...(enough
+      ? {
+          fix: `Set its limit to ${A(enough)} if that much is what you want. If not, put more resistance in the way.`,
+          actions: [
+            c.change(`Set ${c.name}'s limit to ${A(enough)}`, [{ part: c.id, props: { limit: enough } }]),
+          ],
+        }
+      : { fix: 'Put more resistance in the way.' }),
+  };
+};
+
 const flat: Explain = (c) => {
   const charge = c.part.props.charge as number;
   return {
@@ -1107,6 +1144,16 @@ const HEAT: Record<string, Explain> = {
   buzzer,
   speaker,
   bulb,
+  rgb: lights,
+  display: lights,
+  bridge,
+  phototransistor,
+  solar,
+  reed,
+  regulator: chip,
+  opamp: chip,
+  timer: chip,
+  tmp36: chip,
 };
 
 /** Everything else, by code. */
@@ -1129,6 +1176,10 @@ const BY_CODE: Record<string, Explain> = {
   'battery-overloaded': overloaded,
   'battery-flat': flat,
   'battery-charging': charging,
+  'supply-limiting': limiting,
+  'lights-backwards': lightsBackwards,
+  'regulator-starved': regulatorStarved,
+  'regulator-hot': regulatorHot,
 };
 
 /**

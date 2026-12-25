@@ -303,8 +303,13 @@ export abstract class Device {
     this.damage = damage;
     if (this.thermal) this.thermal.puff = 1;
     this.sound(sound);
-    const props = damageProps(this.type, damage);
+    const props = this.wreckage();
     this.emit({ kind: 'damage', part: this.id, damage, props, code, facts, time: t });
+  }
+
+  /** The properties that write down how it is broken. */
+  wreckage(): Props {
+    return damageProps(this.type, this.damage);
   }
 
   protected sound(name: PartSound): void {

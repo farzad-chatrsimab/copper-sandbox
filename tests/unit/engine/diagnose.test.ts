@@ -848,6 +848,195 @@ describe('explanations that name the culprit', () => {
   });
 });
 
+describe('chips, displays and bench supplies', () => {
+  const PS = (volts: number, limit = 3): [string, Props] => ['supply', { volts, limit }];
+  const REG = 'P.+ U.in, P.- U.gnd, U.out R.a, R.b P.-';
+
+  interface Trouble {
+    name: string;
+    parts: Record<string, [string, Props]>;
+    wires: string;
+    title: string;
+    says: string[];
+    buttons: string[];
+    /** For a button that gives a new part: the wires as they are with it in place (as X). */
+    placed?: string;
+  }
+
+  const CASES: Trouble[] = [
+    {
+      name: 'an RGB LED with too small a resistor for one colour',
+      parts: {
+        P: PS(5),
+        L: ['rgb', {}],
+        R: ['resistor', { ohms: 47 }],
+        Q: ['resistor', { ohms: 150 }],
+      },
+      wires: 'P.+ R.a, R.b L.r, P.+ Q.a, Q.b L.b, L.com P.-',
+      title: "LED1's red light is getting too much current",
+      says: ['3.1 V ÷ 20 mA = 155 Ω', 'Change R1 to 180 Ω'],
+      buttons: ['Change R1 to 180 Ω'],
+    },
+    {
+      name: 'a display segment without a resistor',
+      parts: { P: PS(5), L: ['display', {}] },
+      wires: 'P.+ L.g, L.com P.-',
+      title: "DS1's segment g burned out",
+      says: ['Put a 180 Ω resistor in series with its segment g', '3.1 V ÷ 20 mA = 155 Ω'],
+      buttons: ['Get a 180 Ω resistor'],
+      placed: 'P.+ X.a, X.b L.g, L.com P.-',
+    },
+    {
+      name: 'a display with + on its common leg',
+      parts: { P: PS(5), L: ['display', {}], R: ['resistor', { ohms: 150 }] },
+      wires: 'P.+ L.com, L.a R.a, R.b P.-',
+      title: 'DS1 is connected the wrong way round',
+      says: ['Connect its common leg to −'],
+      buttons: [],
+    },
+    {
+      name: 'a bridge that carries too much',
+      parts: { P: PS(12), B: ['bridge', {}], R: ['switch', { on: true }] },
+      wires: 'P.+ B.~1, P.- B.~2, B.+ R.a, R.b B.-',
+      title: 'BR1 burned out',
+      says: ['made for 1 A', 'Let less current through it'],
+      buttons: ['Get a 68 Ω, 2 W resistor'],
+      placed: 'P.+ X.a, X.b B.~1, P.- B.~2, B.+ R.a, R.b B.-',
+    },
+    {
+      name: 'a phototransistor straight across the supply',
+      parts: { P: PS(15), Q: ['phototransistor', { lux: 5000 }] },
+      wires: 'P.+ Q.C, Q.E P.-',
+      title: 'Q1 is overheating',
+      says: ['safe even in full daylight'],
+      buttons: ['Get a 1 kΩ, ½ W resistor'],
+      placed: 'P.+ X.a, X.b Q.C, Q.E P.-',
+    },
+    {
+      name: 'a solar panel that gets current from a battery',
+      parts: { B: ['battery', NINE], S: ['solar', { lux: 500 }] },
+      wires: 'B.+ S.+, B.- S.-',
+      title: 'Current is flowing backwards into PV1',
+      says: ['1N5819', 'stripe pointing away from the panel'],
+      buttons: ['Get a 1N5819 diode'],
+      placed: 'S.+ X.a, X.k B.+, B.- S.-',
+    },
+    {
+      name: 'a reed switch with a big load',
+      parts: { P: PS(9), S: ['reed', { magnet: true }], R: ['switch', { on: true }] },
+      wires: 'P.+ S.a, S.b R.a, R.b P.-',
+      title: "SW1's contacts welded together",
+      says: ['about 0.5 A', 'gate of a MOSFET'],
+      buttons: [],
+    },
+    {
+      name: 'a regulator without enough to work with',
+      parts: { P: PS(5), U: ['regulator', {}], R: ['resistor', { ohms: 220 }] },
+      wires: REG,
+      title: "U1 doesn't get enough volts to work with",
+      says: ['instead of 5 V', 'Feed it at least 7 V'],
+      buttons: ['Set PS1 to 8 V'],
+    },
+    {
+      name: 'a regulator that has too much to burn off',
+      parts: { P: PS(20), U: ['regulator', {}], R: ['resistor', { ohms: 22, watts: 2 }] },
+      wires: REG,
+      title: 'U1 got too hot and switched itself off',
+      says: ['the 15 V between them', '1.5 W for every 100 mA', '7.5 V is enough'],
+      buttons: ['Set PS1 to 7.5 V'],
+    },
+    {
+      name: 'a 555 with its supply backwards',
+      parts: { P: PS(9), U: ['timer', {}] },
+      wires: 'P.+ U.gnd, P.- U.vcc',
+      title: 'U1 burned out',
+      says: ['Swap its supply', '"Supply (+) (pin 8)" belongs at +'],
+      buttons: [],
+    },
+    {
+      name: 'a 555 on too many volts',
+      parts: { P: PS(20), U: ['timer', {}] },
+      wires: 'P.+ U.vcc, P.- U.gnd',
+      title: 'U1 gets too many volts',
+      says: ['made for 18 V at most', 'Turn PS1 down to 13 V'],
+      buttons: ['Set PS1 to 13 V'],
+    },
+    {
+      name: 'a 555 on too few volts',
+      parts: { P: PS(3), U: ['timer', {}] },
+      wires: 'P.+ U.vcc, P.- U.gnd',
+      title: "U1 doesn't get enough volts",
+      says: ['at least 4.5 V'],
+      buttons: ['Set PS1 to 5 V'],
+    },
+    {
+      name: 'a 555 whose discharge leg goes straight to +',
+      parts: { P: PS(9), U: ['timer', {}], R: ['resistor', { ohms: 10_000 }] },
+      wires: 'P.+ U.vcc, P.- U.gnd, P.+ U.dis, P.+ U.thr, P.+ R.a, R.b U.trig',
+      title: 'U1 burned out',
+      says: ['Discharge (pin 7)', 'in series with that leg'],
+      buttons: ['Get a 33 Ω, 2 W resistor'],
+      placed: 'P.+ U.vcc, P.- U.gnd, P.+ X.a, X.b U.dis, P.+ U.thr, P.+ R.a, R.b U.trig',
+    },
+    {
+      name: 'a temperature sensor on a 9 V battery',
+      parts: { B: ['battery', NINE], U: ['tmp36', {}] },
+      wires: 'B.+ U.v+, B.- U.gnd',
+      title: 'U1 burned out',
+      says: ['made for 7 V at most', 'A 7805 regulator makes 5 V'],
+      buttons: ['Get a 7805'],
+      placed: 'B.+ X.in, B.- X.gnd, X.out U.v+, B.- U.gnd',
+    },
+    {
+      name: 'a bench supply that saves an LED',
+      parts: { P: PS(9, 0.02), L: ['led', {}] },
+      wires: 'P.+ L.a, L.k P.-',
+      title: 'PS1 is holding the current back',
+      says: ['more than the 20 mA it is set to', 'more would break LED1', '355 Ω'],
+      buttons: ['Get a 390 Ω resistor'],
+      placed: 'P.+ X.a, X.b L.a, L.k P.-',
+    },
+    {
+      name: 'a bench supply set too low',
+      parts: { P: PS(5, 0.05), R: ['resistor', { ohms: 50, watts: 1 }] },
+      wires: 'P.+ R.a, R.b P.-',
+      title: 'PS1 is holding the current back',
+      says: ['goes through R1 (50 Ω)', 'Set its limit to 200 mA'],
+      buttons: ["Set PS1's limit to 200 mA"],
+    },
+    {
+      name: 'a motor on too many volts from a bench supply',
+      parts: { P: PS(12), M: ['motor', { load: 0.5 }] },
+      wires: 'P.+ M.a, M.b P.-',
+      title: 'M1 is overheating',
+      says: ['turn PS1 down'],
+      buttons: ["Ease M1's load to 30 %", 'Set PS1 to 3 V'],
+    },
+  ];
+
+  it.each(CASES)('$name', ({ parts, wires, title, says, buttons, placed }) => {
+    const { circuit } = wired(parts, wires);
+    const sim = new Simulator(compileNetlist(circuit));
+    const [d] = problems(sim, 60);
+    expect(d?.title).toBe(title);
+    const text = `${d!.detail} ${d!.fix}`;
+    for (const s of says) expect(text).toContain(s);
+    expect(text).not.toMatch(/NaN|undefined|Infinity/);
+    expect((d!.actions ?? []).map((a) => a.label)).toEqual(buttons);
+    for (const a of d!.actions ?? []) {
+      let after: Circuit;
+      if (a.kind === 'place') after = wired({ ...parts, X: [a.type, a.props] }, placed!).circuit;
+      else {
+        after = wrecked(circuit, sim);
+        after.parts = after.parts.map((p) =>
+          a.changes.filter((ch) => ch.part === p.id).reduce((q, ch) => applyChange(q, ch), p),
+        );
+      }
+      expect(problems(new Simulator(compileNetlist(after)), 60).map((p) => p.title)).toEqual([]);
+    }
+  });
+});
+
 describe('carrying out a fix', () => {
   const part = (type: string, props: Props, rot: Rot = 0): PartInstance => ({
     id: 'x',

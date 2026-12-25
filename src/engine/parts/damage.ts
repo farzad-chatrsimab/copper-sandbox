@@ -17,6 +17,9 @@ export type Damage =
 
 const DAMAGES: ReadonlySet<string> = new Set<Damage>(['burnt', 'short', 'popped', 'gate']);
 
+/** Parts with several lights in them: `lost` says which ones have burned out (a bit for each). */
+const SEVERAL: ReadonlySet<string> = new Set(['rgb', 'display']);
+
 /** How a part with these properties is broken ('' while it works). */
 export function damageOf(type: string, props: Props): Damage | '' {
   if (type === 'fuse') return props.blown === true ? 'burnt' : '';
@@ -26,11 +29,14 @@ export function damageOf(type: string, props: Props): Damage | '' {
 
 /** The properties that mark a part as broken in this way, or ('') as good as new. */
 export function damageProps(type: string, damage: Damage | ''): Props {
-  return type === 'fuse' ? { blown: damage !== '' } : { dead: damage };
+  if (type === 'fuse') return { blown: damage !== '' };
+  return SEVERAL.has(type) && !damage ? { dead: '', lost: 0 } : { dead: damage };
 }
 
 /** What a broken part looks like and does now, in a few words. */
 export function damageText(type: string, damage: Damage): string {
+  if (SEVERAL.has(type)) return 'Some of its lights have burned out and stay dark.';
+  if (type === 'reed') return 'Its contacts have welded together: it stays on, magnet or not.';
   switch (damage) {
     case 'short':
       return 'It melted inside, and current now runs straight through it.';

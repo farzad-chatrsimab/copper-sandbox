@@ -7,9 +7,22 @@
  * is always leg 0, so a part snaps by its first leg.
  */
 import type { PropValue, Props } from '../types';
-import { BATTERIES, BJTS, BULBS, DIODES, FUSES, LEDS, MOSFETS, RELAYS, ZENER_VOLTAGES } from './models';
+import {
+  BATTERIES,
+  BJTS,
+  BULBS,
+  DIODES,
+  FULL_SUN,
+  FUSES,
+  LEDS,
+  MOSFETS,
+  REGULATORS,
+  RELAYS,
+  SUPPLY,
+  ZENER_VOLTAGES,
+} from './models';
 
-export type Category = 'board' | 'power' | 'passive' | 'switch' | 'semi' | 'output' | 'sensor';
+export type Category = 'board' | 'power' | 'passive' | 'switch' | 'semi' | 'chip' | 'output' | 'sensor';
 
 export const CATEGORIES: { id: Category; name: string }[] = [
   { id: 'board', name: 'Boards' },
@@ -17,6 +30,7 @@ export const CATEGORIES: { id: Category; name: string }[] = [
   { id: 'passive', name: 'Resistors and friends' },
   { id: 'switch', name: 'Switches' },
   { id: 'semi', name: 'Diodes and transistors' },
+  { id: 'chip', name: 'Chips' },
   { id: 'output', name: 'Lights, sound, motion' },
   { id: 'sensor', name: 'Sensors' },
 ];
@@ -30,6 +44,8 @@ export interface LegDef {
   dy: number;
   /** May be left unconnected without a warning (a relay's unused contact). */
   optional?: boolean;
+  /** …but only while this other leg is unconnected too (an op-amp's inputs, when its output is used). */
+  goesWith?: string;
 }
 
 export type PropKind = 'number' | 'choice' | 'bool';
@@ -187,6 +203,50 @@ const deadProp: PropSpec = {
   ]),
 };
 
+/** The legs of a DIP chip: pin 1 bottom left (by the notch), and round against the clock. */
+const dip = (pins: [name: string, label: string, more?: Partial<LegDef>][], rows = 3): LegDef[] => {
+  const n = pins.length / 2;
+  return pins.map(([name, label, more], i) => ({
+    name,
+    label: `${label} (pin ${i + 1})`,
+    dx: i < n ? i : 2 * n - 1 - i,
+    dy: i < n ? 0 : -rows,
+    ...more,
+  }));
+};
+
+const dipBody = (pins: number, rows = 3): Rect => ({ x: -0.5, y: -rows - 0.5, w: pins / 2, h: rows + 1 });
+
+/** A chip with its supply legs joined. */
+const noSupply = (plus: string, minus: string): Joined => ({
+  legs: [plus, minus],
+  title: 'gets no power',
+  so: 'there is never any voltage between them',
+});
+
+/** Which lights of a part with several are burnt (see damage.ts). */
+const lostProp: PropSpec = {
+  key: 'lost',
+  label: 'Burnt lights',
+  kind: 'number',
+  default: 0,
+  min: 0,
+  max: 255,
+  hidden: true,
+};
+
+const luxProp = (dflt: number): PropSpec => ({
+  key: 'lux',
+  label: 'Light',
+  kind: 'number',
+  default: dflt,
+  min: 0,
+  max: 100000,
+  unit: 'lx',
+  live: true,
+  hint: 'Dark room 1 lx, living room 100 lx, office 500 lx, full sun 100 000 lx.',
+});
+
 // ------------------------------------------------------------------ the catalog
 
 const PARTS: PartDef[] = [
@@ -260,6 +320,58 @@ const PARTS: PartDef[] = [
       const w = kind === 'coin' ? 5 : kind === '9v' ? 8 : kind === 'aa' ? 10 : 11;
       return { x: -w - 0.6, y: -1, w: w + 1.2, h: 5 };
     },
+  },
+  {
+    type: 'supply',
+    name: 'Bench power supply',
+    category: 'power',
+    blurb: 'Any voltage you like, and a current limit that saves parts from your mistakes.',
+    prefix: 'PS',
+    polarized: true,
+    refLeg: '-',
+    legs: fixed([
+      { name: '+', label: 'Positive (+)', dx: 0, dy: 0 },
+      { name: '-', label: 'Negative (−)', dx: 0, dy: 3 },
+    ]),
+    props: [
+      {
+        key: 'volts',
+        label: 'Voltage',
+        kind: 'number',
+        default: 5,
+        min: 0,
+        max: SUPPLY.volts,
+        unit: 'V',
+        live: true,
+      },
+      {
+        key: 'limit',
+        label: 'Current limit',
+        kind: 'number',
+        default: 0.5,
+        min: 0.001,
+        max: SUPPLY.amps,
+        unit: 'A',
+        live: true,
+        hint: 'It never gives more than this: the voltage drops instead. Try 20 mA when testing an LED.',
+      },
+    ],
+    body: fixed({ x: -10.6, y: -2, w: 11.2, h: 7 }),
+  },
+  {
+    type: 'solar',
+    name: 'Solar panel',
+    category: 'power',
+    blurb: 'Turns light into current: up to 6 V and 170 mA in full sun, hardly anything indoors.',
+    prefix: 'PV',
+    polarized: true,
+    refLeg: '-',
+    legs: fixed([
+      { name: '+', label: 'Positive (+)', dx: 0, dy: 0 },
+      { name: '-', label: 'Negative (−)', dx: 0, dy: 3 },
+    ]),
+    props: [luxProp(FULL_SUN), deadProp],
+    body: fixed({ x: -10.6, y: -3, w: 11.2, h: 9 }),
   },
   {
     type: 'ground',
@@ -517,6 +629,36 @@ const PARTS: PartDef[] = [
     body: fixed({ x: -0.4, y: -0.4, w: 2.8, h: 3.8 }),
   },
   {
+    type: 'tilt',
+    name: 'Tilt switch',
+    category: 'switch',
+    blurb: 'A little ball rests on two contacts. Tilt it, and the ball rolls off.',
+    prefix: 'SW',
+    legs: fixed([
+      { name: 'a', label: 'Leg 1', dx: 0, dy: 0 },
+      { name: 'b', label: 'Leg 2', dx: 1, dy: 0 },
+    ]),
+    props: [{ key: 'tilted', label: 'Tilted', kind: 'bool', default: false, live: true }],
+    body: fixed({ x: -1.4, y: -3.6, w: 3.8, h: 4.2 }),
+  },
+  {
+    type: 'reed',
+    name: 'Reed switch',
+    category: 'switch',
+    blurb: 'Two springy strips in a glass tube. A magnet nearby pulls them together.',
+    prefix: 'SW',
+    legs: axial(['a', 'Leg 1'], ['b', 'Leg 2'], 5),
+    props: [
+      { key: 'magnet', label: 'Magnet nearby', kind: 'bool', default: false, live: true },
+      spanProp(5),
+      deadProp,
+    ],
+    body: (props) => {
+      const span = Math.round(num(props, 'span', 5));
+      return { x: -0.4, y: -2, w: span + 0.8, h: 2.6 };
+    },
+  },
+  {
     type: 'fuse',
     name: 'Fuse',
     category: 'switch',
@@ -604,6 +746,29 @@ const PARTS: PartDef[] = [
     body: fixed({ x: -0.6, y: -2.8, w: 2.2, h: 3.4 }),
   },
   {
+    type: 'bridge',
+    name: 'Bridge rectifier',
+    category: 'semi',
+    blurb: 'Four diodes in a square: whichever way round the power comes in, + comes out at +.',
+    prefix: 'BR',
+    legs: fixed([
+      { name: '+', label: 'Plus out (+)', dx: 0, dy: 0 },
+      { name: '-', label: 'Minus out (−)', dx: 2, dy: 0 },
+      { name: '~1', label: 'Input 1 (~)', dx: 0, dy: 3 },
+      { name: '~2', label: 'Input 2 (~)', dx: 2, dy: 3 },
+    ]),
+    keepApart: [
+      {
+        legs: ['~1', '~2'],
+        title: 'gets nothing to work with',
+        so: 'there is never any voltage between them',
+      },
+      { legs: ['+', '-'], title: 'has its output shorted', so: 'whatever comes in goes straight back' },
+    ],
+    props: [deadProp],
+    body: fixed({ x: -0.6, y: -0.5, w: 3.2, h: 4 }),
+  },
+  {
     type: 'npn',
     name: 'NPN transistor',
     category: 'semi',
@@ -688,7 +853,141 @@ const PARTS: PartDef[] = [
     body: (props) => mosfetBody(String(props.model)),
   },
 
+  // ---------------------------------------------------------------- chips
+  {
+    type: 'regulator',
+    name: 'Voltage regulator',
+    category: 'chip',
+    blurb: 'Makes a steady voltage out of a higher one, and turns the rest into heat.',
+    prefix: 'U',
+    polarized: true,
+    legs: fixed([
+      { name: 'in', label: 'Input', dx: 0, dy: 0 },
+      { name: 'gnd', label: 'Ground (middle)', dx: 1, dy: 0 },
+      { name: 'out', label: 'Output', dx: 2, dy: 0 },
+    ]),
+    keepApart: [
+      noSupply('in', 'gnd'),
+      { legs: ['out', 'gnd'], title: 'has its output shorted', so: 'its output can only be 0 V' },
+      { legs: ['in', 'out'], ...BYPASSED },
+    ],
+    props: [
+      {
+        key: 'model',
+        label: 'Type',
+        kind: 'choice',
+        default: '7805',
+        choices: Object.entries(REGULATORS).map(([k, m]) => ({
+          value: k,
+          label: `${m.name} (${m.volts} V)`,
+        })),
+      },
+      deadProp,
+    ],
+    body: fixed({ x: -0.9, y: -5.6, w: 3.8, h: 6.2 }),
+  },
+  {
+    type: 'opamp',
+    name: 'Op-amp (LM358)',
+    category: 'chip',
+    blurb: 'Compares its two inputs and multiplies the difference enormously. Two in one chip.',
+    prefix: 'U',
+    polarized: true,
+    legs: fixed(
+      dip([
+        ['out1', 'Output 1', { optional: true }],
+        ['in1-', 'Inverting input 1 (−)', { optional: true, goesWith: 'out1' }],
+        ['in1+', 'Non-inverting input 1 (+)', { optional: true, goesWith: 'out1' }],
+        ['v-', 'Minus supply (−)'],
+        ['in2+', 'Non-inverting input 2 (+)', { optional: true, goesWith: 'out2' }],
+        ['in2-', 'Inverting input 2 (−)', { optional: true, goesWith: 'out2' }],
+        ['out2', 'Output 2', { optional: true }],
+        ['v+', 'Plus supply (+)'],
+      ]),
+    ),
+    keepApart: [noSupply('v+', 'v-')],
+    props: [deadProp],
+    body: fixed(dipBody(8)),
+  },
+  {
+    type: 'timer',
+    name: '555 timer',
+    category: 'chip',
+    blurb: 'Blinks, beeps and waits: it switches each time a capacitor has filled or emptied far enough.',
+    prefix: 'U',
+    polarized: true,
+    legs: fixed(
+      dip([
+        ['gnd', 'Ground (−)'],
+        ['trig', 'Trigger'],
+        ['out', 'Output', { optional: true }],
+        ['reset', 'Reset', { optional: true }],
+        ['ctrl', 'Control voltage', { optional: true }],
+        ['thr', 'Threshold'],
+        ['dis', 'Discharge', { optional: true }],
+        ['vcc', 'Supply (+)'],
+      ]),
+    ),
+    keepApart: [noSupply('vcc', 'gnd')],
+    props: [deadProp],
+    body: fixed(dipBody(8)),
+  },
+
   // ---------------------------------------------------------------- outputs
+  {
+    type: 'rgb',
+    name: 'RGB LED',
+    category: 'output',
+    blurb: 'Red, green and blue in one lens. The longest leg is −, and each colour needs its own resistor.',
+    prefix: 'LED',
+    polarized: true,
+    legs: fixed([
+      { name: 'r', label: 'Red (+)', dx: 0, dy: 0, optional: true },
+      { name: 'com', label: 'Common cathode (−, longest leg)', dx: 1, dy: 0 },
+      { name: 'g', label: 'Green (+)', dx: 2, dy: 0, optional: true },
+      { name: 'b', label: 'Blue (+)', dx: 3, dy: 0, optional: true },
+    ]),
+    props: [deadProp, lostProp],
+    body: fixed({ x: -0.6, y: -3, w: 4.2, h: 3.6 }),
+  },
+  {
+    type: 'display',
+    name: '7-segment display',
+    category: 'output',
+    blurb: 'Eight LEDs that make up a digit and its dot. Each segment needs its own resistor.',
+    prefix: 'DS',
+    polarized: true,
+    legs: fixed(
+      dip(
+        [
+          ['e', 'Segment e', { optional: true }],
+          ['d', 'Segment d', { optional: true }],
+          ['com', 'Common cathode, bottom (−)'],
+          ['c', 'Segment c', { optional: true }],
+          ['dp', 'Decimal point', { optional: true }],
+          ['b', 'Segment b', { optional: true }],
+          ['a', 'Segment a', { optional: true }],
+          ['com2', 'Common cathode, top (−)', { optional: true }],
+          ['f', 'Segment f', { optional: true }],
+          ['g', 'Segment g', { optional: true }],
+        ],
+        6,
+      ),
+    ),
+    bridges: [[2, 7]],
+    props: [
+      {
+        key: 'color',
+        label: 'Colour',
+        kind: 'choice',
+        default: 'red',
+        choices: Object.entries(LEDS).map(([k, m]) => ({ value: k, label: m.name })),
+      },
+      deadProp,
+      lostProp,
+    ],
+    body: fixed(dipBody(10, 6)),
+  },
   {
     type: 'bulb',
     name: 'Light bulb',
@@ -815,6 +1114,51 @@ const PARTS: PartDef[] = [
       deadProp,
     ],
     body: fixed({ x: -0.6, y: -2.2, w: 3.2, h: 2.8 }),
+  },
+  {
+    type: 'phototransistor',
+    name: 'Phototransistor',
+    category: 'sensor',
+    blurb: 'A transistor with a window for a base: the more light, the more current it lets through.',
+    prefix: 'Q',
+    polarized: true,
+    legs: fixed([
+      { name: 'C', label: 'Collector (+)', dx: 0, dy: 0 },
+      { name: 'E', label: 'Emitter (−)', dx: 1, dy: 0 },
+    ]),
+    props: [luxProp(300), deadProp],
+    body: fixed({ x: -0.6, y: -2.8, w: 2.2, h: 3.4 }),
+  },
+  {
+    type: 'tmp36',
+    name: 'Temperature sensor (TMP36)',
+    category: 'sensor',
+    blurb: 'Tells the temperature as a voltage: 0.75 V at 25 °C, and 10 mV more for every degree.',
+    prefix: 'U',
+    polarized: true,
+    legs: fixed([
+      { name: 'v+', label: 'Supply (+)', dx: 0, dy: 0 },
+      { name: 'out', label: 'Output (middle)', dx: 1, dy: 0 },
+      { name: 'gnd', label: 'Ground (−)', dx: 2, dy: 0 },
+    ]),
+    keepApart: [
+      noSupply('v+', 'gnd'),
+      { legs: ['out', 'gnd'], title: 'has its output shorted', so: 'its output can only be 0 V' },
+    ],
+    props: [
+      {
+        key: 'celsius',
+        label: 'Temperature',
+        kind: 'number',
+        default: 25,
+        min: -40,
+        max: 125,
+        unit: '°C',
+        live: true,
+      },
+      deadProp,
+    ],
+    body: fixed({ x: -0.6, y: -2.6, w: 3.2, h: 3.2 }),
   },
   {
     type: 'ntc',

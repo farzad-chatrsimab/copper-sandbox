@@ -254,6 +254,32 @@ describe('compileNetlist', () => {
     expect(broken[0]!.detail).toContain('no current gets past');
   });
 
+  it('leaves the spare half of an op-amp alone, but not loose inputs of a used one', () => {
+    const b = new CircuitBuilder();
+    const bat = b.part('battery', 0, 0);
+    const u = b.part('opamp', 10, 0);
+    const r = b.part('resistor', 20, 0);
+    b.connect(bat, '+', u, 'v+').connect(bat, '-', u, 'v-').connect(u, 'in1-', u, 'out1');
+    b.connect(u, 'out1', r, 'a').connect(r, 'b', bat, '-').connect(bat, '+', u, 'in1+');
+    const about = () => compileNetlist(b.circuit).diagnostics.filter((d) => d.parts?.includes(u));
+    expect(about()).toEqual([]);
+    b.connect(u, 'out2', r, 'a');
+    expect(about()).toHaveLength(1);
+    expect(about()[0]!.detail).toMatch(/input 2/i);
+  });
+
+  it.each([
+    ['supply', 'PS1 is short-circuited', 'limits its current'],
+    ['solar', 'PV1 is short-circuited', "doesn't mind"],
+  ])('a shorted %s is no disaster, and it says so', (type, title, why) => {
+    const b = new CircuitBuilder();
+    const p = b.part(type, 0, 0);
+    b.connect(p, '+', p, '-');
+    const d = compileNetlist(b.circuit).diagnostics.find((q) => q.code === 'source-short')!;
+    expect(d.title).toBe(title);
+    expect(d.detail).toContain(why);
+  });
+
   it('has the same signature when only positions change', () => {
     const make = (col: number) => {
       const b = bench();

@@ -36,6 +36,9 @@ export interface ResistorFix {
   watts: number;
 }
 
+/** Parts that let more through in bright light. */
+const LIT: ReadonlySet<string> = new Set(['ldr', 'solar', 'phototransistor']);
+
 /** The range to look for a resistor in (Ω): from a bit of wire to the biggest in the drawer. */
 const LEAST = 1e-3;
 const MOST = 10e6;
@@ -112,7 +115,7 @@ export class Case {
     const settings = [...(o.settings ?? [])];
     for (const p of path) {
       if (p.type === 'pot') for (const turn of [0, 1]) settings.push({ part: p.id, props: { turn } });
-      if (p.type === 'ldr') settings.push({ part: p.id, props: { lux: 1e5 } });
+      if (LIT.has(p.type)) settings.push({ part: p.id, props: { lux: 1e5 } });
     }
     const base = o.with ?? [];
     const judged = this.judge(read, base);

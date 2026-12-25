@@ -29,7 +29,7 @@ import {
   type StepInfo,
   type Strain,
 } from './device';
-import { CapElement, Junction, SAVED } from './elements';
+import { CapElement, Junction, SAVED, SeriesDiode } from './elements';
 import { G_OPEN, R_MELTED } from './passive';
 import type { Gauge } from './wear';
 
@@ -61,12 +61,12 @@ export function diodeModelFor(type: string, props: Props): DiodeModel {
 }
 
 /** Backwards by more than this (V), an LED or a buzzer that never worked is in the wrong way round. */
-const BACKWARDS = 2.5;
+export const BACKWARDS = 2.5;
 /**
  * Carrying current the right way for this long (s) proves that a part isn't in backwards. The
  * wobble as the power comes on is over sooner, and proves nothing.
  */
-const PROOF = 1e-5;
+export const PROOF = 1e-5;
 
 /** A diode with series resistance: anode → Rs → junction → cathode. */
 export class Diode extends Device {
@@ -194,7 +194,7 @@ export class Diode extends Device {
  * Too much current. The gauge says whether it lasts (a flash is fine). Once it does, the
  * figure to quote is the current itself, or the peak of it if it comes and goes.
  */
-function overCurrent(code: string, lasting: Gauge, facts: Facts, limit: number): Strain {
+export function overCurrent(code: string, lasting: Gauge, facts: Facts, limit: number): Strain {
   const amps = Math.max(facts.amps!, lasting.value * limit);
   return {
     code,
@@ -202,6 +202,82 @@ function overCurrent(code: string, lasting: Gauge, facts: Facts, limit: number):
     now: facts.amps! > limit,
     facts: { ...facts, amps },
   };
+}
+
+// ------------------------------------------------------------------ bridge rectifier
+
+/** Four 1 A diodes that turn either polarity (or an alternating one) into + and −. */
+export class Bridge extends Device {
+  override nonlinear = true;
+  private readonly diodes = [0, 1, 2, 3].map(() => new SeriesDiode(DIODES['1N4001']!));
+
+  override setup(alloc: Alloc): void {
+    for (const d of this.diodes) d.setup(alloc);
+  }
+
+  /** Anode and cathode of each diode. Legs: +, −, ~1, ~2. */
+  private ends(): [number, number][] {
+    const [plus, minus, a, b] = this.nodes as [number, number, number, number];
+    return [
+      [a, plus],
+      [b, plus],
+      [minus, a],
+      [minus, b],
+    ];
+  }
+
+  private currents(x: Float64Array): number[] {
+    return this.ends().map(([a, k], n) =>
+      this.damage ? (this.v(x, a) - this.v(x, k)) / (2 * R_MELTED) : this.diodes[n]!.current(x, a),
+    );
+  }
+
+  stamp(s: Stamp): void {
+    this.ends().forEach(([a, k], n) => {
+      // (The junction behind it still has to be somewhere.)
+      this.diodes[n]!.stamp(s, a, k, !!this.damage);
+      if (this.damage) s.g(a, k, 1 / (2 * R_MELTED));
+    });
+  }
+
+  legCurrents(x: Float64Array, out: Float64Array, o: number): void {
+    const [ap, bp, ma, mb] = this.currents(x) as [number, number, number, number];
+    out[o] = -ap - bp;
+    out[o + 1] = ma + mb;
+    out[o + 2] = ap - ma;
+    out[o + 3] = bp - mb;
+  }
+
+  override heat(x: Float64Array): number {
+    const i = this.currents(x);
+    return this.ends().reduce((p, [a, k], n) => p + i[n]! * (this.v(x, a) - this.v(x, k)), 0);
+  }
+
+  protected override overheated(x: Float64Array, t: number): void {
+    this.fail('short', 'bridge-burnt', this.facts(x), t);
+  }
+
+  /** What goes in at one input and out at the other, or round through its output. */
+  protected override facts(x: Float64Array): Facts {
+    const amps = Math.max(...this.currents(x).map(Math.abs));
+    return { ...super.facts(x), amps };
+  }
+
+  protected override apply(): boolean {
+    return true;
+  }
+
+  protected override renew(): void {
+    this.load([]);
+  }
+
+  protected override save(): number[] {
+    return this.diodes.map((d) => d.j.vd);
+  }
+
+  protected override load(d: number[]): void {
+    this.diodes.forEach((q, i) => (q.j.vd = d[i] ?? 0));
+  }
 }
 
 // ------------------------------------------------------------------ voltage spikes
