@@ -36,6 +36,8 @@ const { VOID, BONE, AMBER, SKY, LIME, INK, BRICK, COPPER, FOG } = SLOT;
  * burnt LED still lets a few nanoamps through.
  */
 export const NO_AMPS = 1e-7;
+/** And less than this (volts) is what leaks through things that are off. */
+export const NO_VOLTS = 5e-7;
 export const ampsText = (amps: number): string =>
   formatSI(Math.abs(amps) < NO_AMPS ? 0 : Math.abs(amps), 'A');
 
@@ -144,7 +146,7 @@ export function flagText(live: LiveFrame, net: number | undefined): string {
   const range = swings(live, net);
   const v = netVolts(live, net);
   if (Number.isNaN(v)) return '';
-  if (!range) return formatSI(v, 'V');
+  if (!range) return formatSI(Math.abs(v) < NO_VOLTS ? 0 : v, 'V');
   const [lo, hi] = range;
   const most = Math.max(Math.abs(lo), Math.abs(hi));
   const [scale, unit] = most < 1 ? [1000, 'mV'] : [1, 'V'];
@@ -379,7 +381,7 @@ export function overheat(part: PartInstance, celsius: number | undefined): numbe
   return spec ? Math.min(1, Math.max(0, (celsius! - spec.max) / (spec.fail - spec.max))) : 0;
 }
 
-function glow(
+export function glow(
   ctx: CanvasRenderingContext2D,
   cam: Camera,
   at: Pt,
@@ -409,7 +411,13 @@ export function ledBrightness(amps: number): number {
 }
 
 /** Sound on its way out, to the right of a point. */
-function ripples(ctx: CanvasRenderingContext2D, cam: Camera, from: Pt, clock: number, loud: number): void {
+export function ripples(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  from: Pt,
+  clock: number,
+  loud: number,
+): void {
   const at = cam.toScreen(...from);
   ctx.strokeStyle = color(BONE);
   ctx.lineWidth = Math.max(1, cam.zoom / 12);

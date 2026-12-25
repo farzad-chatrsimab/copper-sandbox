@@ -8,6 +8,8 @@
 
   interface Props {
     controller: BenchController;
+    /** What the zoom buttons work on. */
+    view: { zoomLevel: number; zoom: (dir: 1 | -1) => void; fit: () => void };
     drawerOpen: boolean;
     inspectorOpen: boolean;
     ontoggledrawer: () => void;
@@ -19,6 +21,7 @@
   }
   let {
     controller: ctl,
+    view,
     drawerOpen,
     inspectorOpen,
     ontoggledrawer,
@@ -108,16 +111,16 @@
       class="btn btn-ghost btn-icon"
       aria-label="Zoom out"
       title="Zoom out (−)"
-      onclick={() => ctl.zoom(-1)}
+      onclick={() => view.zoom(-1)}
     >
       <Icon name="zoomOut" size={24} />
     </button>
-    <span class="level mono" aria-live="polite">{Math.round((ctl.zoomLevel / 24) * 100)}%</span>
+    <span class="level mono" aria-live="polite">{Math.round((view.zoomLevel / 24) * 100)}%</span>
     <button
       class="btn btn-ghost btn-icon"
       aria-label="Zoom in"
       title="Zoom in (+)"
-      onclick={() => ctl.zoom(1)}
+      onclick={() => view.zoom(1)}
     >
       <Icon name="zoomIn" size={24} />
     </button>
@@ -125,7 +128,7 @@
       class="btn btn-ghost btn-icon"
       aria-label="Fit the circuit in view"
       title="Fit (0)"
-      onclick={() => ctl.fit()}
+      onclick={() => view.fit()}
     >
       <Icon name="fit" size={24} />
     </button>

@@ -2,14 +2,14 @@
  * What is going on at the thing under the pointer while the circuit runs, in a few numbers:
  * the voltage at a hole, the current in a wire, both across and through a part.
  */
-import { formatSI } from '../../engine';
-import { ampsText, clampedWire, joined, netVolts, swings, wireAmps, type LiveFrame } from './live';
+import { formatSI, legName, type Netlist } from '../../engine';
+import { ampsText, clampedWire, joined, netVolts, NO_VOLTS, swings, wireAmps, type LiveFrame } from './live';
 import type { Pick, Scene } from './scene';
 
 /** Heat that isn't worth mentioning (W). */
 export const NO_WATTS = 1e-6;
 
-export const voltsText = (v: number): string => formatSI(Math.abs(v) < 5e-7 ? 0 : v, 'V');
+export const voltsText = (v: number): string => formatSI(Math.abs(v) < NO_VOLTS ? 0 : v, 'V');
 
 /** Both ends of a part go up and down, so there is no telling how far apart they get. */
 const TOO_QUICK = 'Up and down too quickly to read off: put an oscilloscope on it';
@@ -95,4 +95,15 @@ export function readingAt(scene: Scene, live: LiveFrame, pick: Pick): string {
     default:
       return '';
   }
+}
+
+/** Which legs a net joins: "Joined here: R1 (leg 2), LED1 (anode)." */
+export function netText(nl: Netlist, net: number): string {
+  const legs = (nl.nets[net]?.legs ?? []).map((l) => {
+    const p = nl.parts[l.part]!;
+    return p.legs.length > 1 ? `${p.label} (${legName(p.legs[l.leg]!.label)})` : p.label;
+  });
+  const MOST = 6;
+  const shown = legs.length > MOST ? [...legs.slice(0, MOST - 1), `${legs.length - MOST + 1} more`] : legs;
+  return shown.length ? `Joined here: ${shown.join(', ')}.` : '';
 }

@@ -3,7 +3,7 @@
   import { THEMES, THEME_IDS } from '../styles/palette';
   import { settings } from './state/settings.svelte';
 
-  function seg<T extends string>(key: 'motion' | 'flow', value: T): void {
+  function seg<T extends string>(key: 'motion' | 'flow' | 'resistors', value: T): void {
     (settings.data as unknown as Record<string, unknown>)[key] = value;
     sfx.play('click');
   }
@@ -88,6 +88,19 @@
       <input type="checkbox" bind:checked={settings.data.labels} />
       <span>Show part labels (R1, LED1) on the bench</span>
     </label>
+    <div class="row" role="radiogroup" aria-label="Resistors in the schematic">
+      <span class="label">Resistors</span>
+      {#each [['box', 'Boxes in the schematic'], ['zigzag', 'Zigzags (as in the US)']] as [v, l] (v)}
+        <button
+          class="btn btn-sm"
+          role="radio"
+          aria-checked={settings.data.resistors === v}
+          onclick={() => seg('resistors', v)}
+        >
+          {l}
+        </button>
+      {/each}
+    </div>
     <label class="row">
       <input type="checkbox" bind:checked={settings.data.narration} />
       <span>"What's happening?" narration while the power is on</span>

@@ -13,6 +13,9 @@
   import { loadAutosave, saveAutosave, saveCircuit } from '../state/persist';
   import { decodeCircuit } from '../state/share';
   import { toast } from '../state/toast.svelte';
+  import { settings } from '../state/settings.svelte';
+  import { DiagramController } from '../views/diagram.svelte';
+  import SchematicView from '../views/SchematicView.svelte';
   import BenchCanvas from './BenchCanvas.svelte';
   import CircuitsDialog from './CircuitsDialog.svelte';
   import Drawer from './Drawer.svelte';
@@ -22,6 +25,7 @@
   import RunBar from './RunBar.svelte';
   import ScopeDock from './ScopeDock.svelte';
   import Topbar from './Topbar.svelte';
+  import ViewSwitch, { VIEWS, type View } from './ViewSwitch.svelte';
 
   const NARROW = 900;
   const narrow = () => typeof window !== 'undefined' && window.innerWidth < NARROW;
@@ -38,6 +42,19 @@
     inspect: () => openInspector(),
     editNote: () => openInspector(),
   });
+
+  let view = $state<View>('bench');
+  const diagram = new DiagramController(() => openInspector());
+  const benchShown = $derived(view === 'bench' || settings.data.sideBySide);
+  /** With two views on screen: the one last used, which is what the zoom buttons work on. */
+  let pane = $state<'bench' | 'diagram'>('bench');
+  const active = $derived(view === 'bench' || (benchShown && pane === 'bench') ? ctl : diagram);
+
+  function look(next: View): void {
+    if (next !== 'bench' && !settings.data.sideBySide) ctl.cancel();
+    view = next;
+    pane = next === 'bench' ? 'bench' : 'diagram';
+  }
 
   function openInspector(): void {
     inspectorOpen = true;
@@ -210,9 +227,18 @@
       return;
     }
     if (typing) return;
-    // Bench keys only for the bench itself (and the page when nothing has focus).
-    const onBench = target === document.body || (target.tagName === 'CANVAS' && !!target.closest('.bench'));
-    if (!onBench) {
+    const other = VIEWS[Number(e.key) - 1];
+    if (other && !mod && !e.altKey) {
+      e.preventDefault();
+      look(other.id);
+      return;
+    }
+    // The other keys are for the view that has the focus (or for the page when nothing has).
+    const canvas = target.tagName === 'CANVAS' ? target : null;
+    const on = canvas?.closest('.bench') ? ctl : canvas?.closest('.diagram') ? diagram : null;
+    // (The buttons that choose a view count as part of it, but Space and Enter press them.)
+    const beside = !!target.closest('.views') && e.key !== ' ' && e.key !== 'Enter';
+    if (!on && !beside && target !== document.body) {
       if (e.key === 'Escape' && (ctl.placing || ctl.wiring)) ctl.cancel();
       return;
     }
@@ -220,7 +246,7 @@
       e.preventDefault();
       return;
     }
-    if (ctl.keyDown(e)) e.preventDefault();
+    if ((on ?? active).keyDown(e)) e.preventDefault();
   }
 
   /** Power and time keys: P power, K pause, . step, , step back. */
@@ -244,8 +270,10 @@
     return false;
   }
 
-  function closeOnNarrow(): void {
+  /** A part was taken from the drawer: it can only be put down on the bench. */
+  function picked(): void {
     if (narrow()) drawerOpen = false;
+    if (!benchShown) look('bench');
   }
 
   function toggleDrawer(): void {
@@ -268,6 +296,7 @@
 <div class="sandbox">
   <Topbar
     controller={ctl}
+    view={active}
     {drawerOpen}
     {inspectorOpen}
     ontoggledrawer={toggleDrawer}
@@ -293,12 +322,18 @@
 
   <div class="main">
     {#if drawerOpen}
-      <div class="side left"><Drawer controller={ctl} onpick={closeOnNarrow} /></div>
+      <div class="side left"><Drawer controller={ctl} onpick={picked} /></div>
     {/if}
     <div class="center">
       <RunBar />
       <div class="stage">
-        <BenchCanvas controller={ctl} />
+        {#if benchShown}
+          <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
+        {/if}
+        {#if view === 'schematic'}
+          <div class="pane" onfocusin={() => (pane = 'diagram')}><SchematicView controller={diagram} /></div>
+        {/if}
+        <ViewSwitch {view} onview={look} />
       </div>
       {#if bigScope}
         <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
@@ -314,8 +349,11 @@
 
   <footer class="status">
     <span class="hint">
-      {ctl.status ||
-        'Drag parts from the drawer onto the breadboard, then drag from hole to hole to wire them up.'}
+      {(benchShown && ctl.status) ||
+        (view !== 'bench' && diagram.status) ||
+        (view === 'bench'
+          ? 'Drag parts from the drawer onto the breadboard, then drag from hole to hole to wire them up.'
+          : 'Drag to move the picture, scroll to zoom. Point at a line or a part to see what it is.')}
     </span>
     <span class="muted count">
       {selectionCount ? `${selectionCount} selected · ` : ''}{doc.circuit.parts.length} parts
@@ -370,6 +408,14 @@
     flex: 1;
     min-height: 0;
     position: relative;
+    display: flex;
+    gap: 2px;
+    background: var(--c0);
+  }
+  .pane {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
   }
   .side {
     flex: none;
@@ -398,6 +444,9 @@
     text-overflow: ellipsis;
   }
   @media (max-width: 900px) {
+    .stage {
+      flex-direction: column;
+    }
     .side {
       position: absolute;
       top: 0;

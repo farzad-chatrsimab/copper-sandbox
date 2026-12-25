@@ -64,6 +64,8 @@ export interface RenderInput {
   dpr: number;
   selection: Selection;
   overlay: Overlay;
+  /** What the pointer is on in another view: light it up here as well. */
+  lit: { part: string | null; strips: string[]; wires: ReadonlySet<string> } | null;
   /** Problems by part id. */
   badges: ReadonlyMap<string, 'error' | 'warning'>;
   labels: boolean;
@@ -107,7 +109,8 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
 
   const live = input.live;
   if (live?.style.volts && !blocks) drawStripVoltages(ctx, cam, live.frame);
-  for (const id of overlay.strips) drawStrip(ctx, cam, scene, id);
+  const { lit } = input;
+  for (const id of [...overlay.strips, ...(lit?.strips ?? [])]) drawStrip(ctx, cam, scene, id);
 
   const angle = (part: PartInstance) => live?.frame.frame.readouts[part.id]?.angle ?? 0;
   for (const s of scene.items) {
@@ -117,6 +120,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
     else drawPart(ctx, cam, s.part, angle(s.part));
     if (selected) outline(ctx, cam, s.body, AMBER, 2);
     else if (overlay.hoverPart === s.part.id) outline(ctx, cam, s.body, FOG, 1);
+    else if (lit?.part === s.part.id) outline(ctx, cam, s.body, LIME, 3);
     if (!blocks && (selected || overlay.hoverPart === s.part.id)) {
       for (const l of s.legs) {
         const touching = scene.occupied(l.x, l.y) && touches(scene, s.part.id, l.x, l.y);
@@ -133,7 +137,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
       cam,
       w.pts,
       w.wire.color,
-      sel ? 'selected' : overlay.hoverWire === w.wire.id ? 'hover' : null,
+      sel ? 'selected' : overlay.hoverWire === w.wire.id || lit?.wires.has(w.wire.id) ? 'hover' : null,
     );
   }
 
@@ -289,7 +293,13 @@ function ring(ctx: CanvasRenderingContext2D, cam: Camera, at: Pt, tone: Tone): v
   ctx.stroke();
 }
 
-function drawBadge(ctx: CanvasRenderingContext2D, cam: Camera, body: Rect, kind: 'error' | 'warning'): void {
+/** Something is wrong with this part: an exclamation mark at its corner. */
+export function drawBadge(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  body: Rect,
+  kind: 'error' | 'warning',
+): void {
   const a = cam.toScreen(body.x + body.w, body.y);
   const size = 14;
   const x = Math.round(a.x - size / 2);
