@@ -88,3 +88,46 @@ test('an empty bench has an empty schematic that says what to do', async ({ page
   await page.keyboard.press('2');
   await expect(page.getByText('Nothing to draw yet', { exact: true })).toBeVisible();
 });
+
+const charges = (page: Page) => page.getByRole('application', { name: /Charges/ });
+
+test('the charges view says what is high and what is low, and explains the parts', async ({ page }) => {
+  await page.goto('./#/sandbox?new=first');
+  await expect(bench(page)).toBeVisible();
+  await page.keyboard.press('3');
+  await expect(charges(page)).toBeVisible();
+  await expect(charges(page)).toHaveAccessibleDescription(/power is off/);
+  await page.getByText('The power is off', { exact: true }).locator('..').getByRole('button').click();
+  await expect(page.getByText('Height is voltage.')).toBeVisible();
+  // From the highest to the lowest.
+  await expect(charges(page)).toHaveAccessibleDescription(/^8\.\d+ V: .*1\.\d+ V: .*0 V: /);
+  await find(page, charges(page), /bump their way down/);
+  await find(page, charges(page), /It lifts/);
+  await find(page, charges(page), /comes out as light/);
+});
+
+test('for electrons the charges view is upside down', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('copper-sandbox:settings:v1', JSON.stringify({ flow: 'electron' })),
+  );
+  await page.goto('./#/sandbox?new=first');
+  await page.getByRole('button', { name: 'Power on' }).click();
+  await page.keyboard.press('3');
+  await expect(page.getByText('Lower is a higher voltage.')).toBeVisible();
+});
+
+test('a push button works in the charges view', async ({ page }) => {
+  const b = new CircuitBuilder('Hands on');
+  const v = b.part('battery', 0, 0, { kind: '9v' });
+  const push = b.part('button', 10, 0);
+  const r = b.part('resistor', 20, 0, { ohms: 470 });
+  b.connect(v, '+', push, 'a1').connect(push, 'b1', r, 'a').connect(r, 'b', v, '-');
+  await page.goto(`./#/sandbox?build=${encodeCircuit(b.circuit)}`);
+  await page.getByRole('button', { name: 'Power on' }).click();
+  await page.keyboard.press('3');
+  await find(page, charges(page), /^SW1.*The bridge is up/);
+  await page.mouse.down();
+  await expect(hint(page)).toHaveText('Holding SW1 down.');
+  await expect(charges(page)).toHaveAccessibleDescription(/8\.\d+ V: .*SW1.*8\.\d+ V: .*SW1/);
+  await page.mouse.up();
+});

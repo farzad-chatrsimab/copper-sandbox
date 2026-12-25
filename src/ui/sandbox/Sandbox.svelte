@@ -15,6 +15,7 @@
   import { toast } from '../state/toast.svelte';
   import { settings } from '../state/settings.svelte';
   import { DiagramController } from '../views/diagram.svelte';
+  import ChargesView from '../views/ChargesView.svelte';
   import SchematicView from '../views/SchematicView.svelte';
   import BenchCanvas from './BenchCanvas.svelte';
   import CircuitsDialog from './CircuitsDialog.svelte';
@@ -44,11 +45,16 @@
   });
 
   let view = $state<View>('bench');
-  const diagram = new DiagramController(() => openInspector());
+  /** Each drawing keeps its own place and size. */
+  const drawings = {
+    schematic: new DiagramController(() => openInspector()),
+    charges: new DiagramController(() => openInspector()),
+  };
+  const diagram = $derived(view === 'bench' ? null : drawings[view]);
   const benchShown = $derived(view === 'bench' || settings.data.sideBySide);
   /** With two views on screen: the one last used, which is what the zoom buttons work on. */
   let pane = $state<'bench' | 'diagram'>('bench');
-  const active = $derived(view === 'bench' || (benchShown && pane === 'bench') ? ctl : diagram);
+  const active = $derived(!diagram || (benchShown && pane === 'bench') ? ctl : diagram);
 
   function look(next: View): void {
     if (next !== 'bench' && !settings.data.sideBySide) ctl.cancel();
@@ -331,7 +337,13 @@
           <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
         {/if}
         {#if view === 'schematic'}
-          <div class="pane" onfocusin={() => (pane = 'diagram')}><SchematicView controller={diagram} /></div>
+          <div class="pane" onfocusin={() => (pane = 'diagram')}>
+            <SchematicView controller={drawings.schematic} />
+          </div>
+        {:else if view === 'charges'}
+          <div class="pane" onfocusin={() => (pane = 'diagram')}>
+            <ChargesView controller={drawings.charges} />
+          </div>
         {/if}
         <ViewSwitch {view} onview={look} />
       </div>
@@ -350,7 +362,7 @@
   <footer class="status">
     <span class="hint">
       {(benchShown && ctl.status) ||
-        (view !== 'bench' && diagram.status) ||
+        diagram?.status ||
         (view === 'bench'
           ? 'Drag parts from the drawer onto the breadboard, then drag from hole to hole to wire them up.'
           : 'Drag to move the picture, scroll to zoom. Point at a line or a part to see what it is.')}

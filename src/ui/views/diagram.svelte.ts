@@ -15,6 +15,8 @@ import { selectionOf, toggled } from '../state/selection';
 import { sim } from '../state/sim.svelte';
 
 const DRAG_THRESHOLD = 4;
+/** Small circuits are not blown up any further than this (px per cell). */
+export const LARGEST = 48;
 
 /** What is at a point of a drawing. */
 export type Spot = { part: string } | { net: number } | null;
@@ -23,11 +25,15 @@ export interface Diagram {
   netlist: Netlist | null;
   /** Everything there is to see (cells). */
   bounds: Rect | null;
+  /** What lies over the window at the top and at the bottom (px). */
+  inset?: { top: number; bottom: number };
   /** The parts in the order they are drawn in. */
   parts: string[];
   /** Where a part is. */
   find(part: string): Rect | null;
   pick(x: number, y: number): Spot;
+  /** What this drawing has to say about a part. */
+  tell?(part: string): string;
 }
 
 const NOTHING: Diagram = { netlist: null, bounds: null, parts: [], find: () => null, pick: () => null };
@@ -47,6 +53,8 @@ export class DiagramController {
   width = 0;
   height = 0;
   zoomLevel = $state(DEFAULT_ZOOM);
+  /** The size of the window, for drawings that depend on it (px). */
+  size = $state.raw({ w: 0, h: 0 });
   cursor = $state('default');
   tip = $state.raw<{ x: number; y: number; text: string; spot: Spot } | null>(null);
   status = $state('');
@@ -80,6 +88,7 @@ export class DiagramController {
     const before = { w: this.width, h: this.height };
     this.width = width;
     this.height = height;
+    this.size = { w: width, h: height };
     if (this.following) this.fit();
     else {
       this.camera.panBy((width - before.w) / 2, (height - before.h) / 2);
@@ -96,8 +105,11 @@ export class DiagramController {
 
   fit(): void {
     this.following = true;
-    if (this.width > 0 && this.height > 0)
-      this.camera.fit(this.diagram.bounds, this.width, this.height, 1.5, 48);
+    if (this.width > 0 && this.height > 0) {
+      const { top, bottom } = this.diagram.inset ?? { top: 0, bottom: 0 };
+      this.camera.fit(this.diagram.bounds, this.width, this.height - top - bottom, 1, LARGEST);
+      this.camera.panBy(0, top);
+    }
     this.redraw();
   }
 
@@ -352,6 +364,8 @@ export class DiagramController {
     if (damageOf(shape.part.type, shape.part.props))
       return `${title}. It is broken: double-click it to see why.`;
     const hint = sim.powered ? HANDS_ON_HINT[shape.part.type] : undefined;
+    const tale = this.diagram.tell?.(spot.part);
+    if (tale) return `${title}. ${tale}${hint ? ` ${hint}` : ''}`;
     return `${title}. ${hint ?? 'Double-click it for its settings.'}`;
   }
 

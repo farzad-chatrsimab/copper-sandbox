@@ -1,19 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { firstCircuit } from '../../../src/circuits/starters';
-import {
-  CircuitBuilder,
-  compileNetlist,
-  PART_DEFS,
-  PART_TYPES,
-  partLegs,
-  resolveProps,
-  Simulator,
-  type Circuit,
-} from '../../../src/engine';
+import { CircuitBuilder, compileNetlist, Simulator, type Circuit } from '../../../src/engine';
 import { liveFrame } from '../../../src/ui/bench/live';
 import { sheetSegments } from '../../../src/ui/schematic/draw';
 import { layoutSheet, sheetKey, type Placed, type Sheet } from '../../../src/ui/schematic/layout';
 import { unitsOf } from '../../../src/ui/schematic/units';
+import { legsOf, randomCircuits, TYPES } from './circuits';
 import { faults } from './sheet-check';
 
 /** Draws up a circuit and checks that the drawing says the same as the netlist. */
@@ -26,10 +18,6 @@ function draw(circuit: Circuit) {
 const find = (sheet: Sheet, id: string, sub = ''): Placed =>
   sheet.units.find((u) => u.unit.id === id && u.unit.sub === sub)!;
 const level = (u: Placed, pin: number) => u.pins[pin]!.y;
-
-const legsOf = (type: string) => partLegs(PART_DEFS[type]!, resolveProps(PART_DEFS[type]!, {}));
-/** Everything with legs. */
-const TYPES = PART_TYPES.filter((t) => legsOf(t).length > 0);
 
 describe('drawing up a schematic', () => {
   it('draws the first circuit the way a book would', () => {
@@ -155,30 +143,7 @@ describe('drawing up a schematic', () => {
   });
 
   it('says the same as the netlist for circuits nobody would build', () => {
-    // A few hundred random ones, always the same.
-    let seed = 1;
-    const next = (n: number): number => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      return Math.floor((seed / 0x80000000) * n);
-    };
-    for (let k = 0; k < 300; k++) {
-      const b = new CircuitBuilder('random');
-      const legs: [string, string][] = [];
-      const size = 1 + next(10);
-      for (let i = 0; i < size; i++) {
-        const type = TYPES[next(TYPES.length)]!;
-        const id = b.part(type, i * 40, 0);
-        for (const l of legsOf(type)) legs.push([id, l.name]);
-      }
-      const homes: [string, string][] = [];
-      for (const leg of legs) {
-        if (next(12) === 0) continue;
-        const home = next(2 + size);
-        if (homes[home]) b.connect(...homes[home]!, ...leg);
-        else homes[home] = leg;
-      }
-      draw(b.circuit);
-    }
+    for (const circuit of randomCircuits(300)) draw(circuit);
   });
 
   it('puts the voltages where they cover nothing', () => {

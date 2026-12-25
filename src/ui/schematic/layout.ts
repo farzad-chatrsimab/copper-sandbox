@@ -9,7 +9,7 @@
  */
 import type { Netlist, Pt, Rect } from '../../engine';
 import { arrange, type Item, type Stance } from './arrange';
-import { heights } from './rank';
+import { islandsOf } from './items';
 import { Rows } from './rows';
 import { unitsOf, type Side, type Unit } from './units';
 
@@ -91,58 +91,13 @@ export function sheetKey(nl: Netlist, room: (unit: Unit) => number): string {
 
 /** @param room How wide the name of a symbol is (cells). */
 export function layoutSheet(nl: Netlist, room: (unit: Unit) => number = () => 3): Sheet {
-  const units = unitsOf(nl);
-  // How many pins each net has on this sheet; a line needs two.
-  const pins = new Array<number>(nl.nets.length).fill(0);
-  const netOf = (u: Unit, pin: number): number => nl.parts[u.part]!.legs[u.pins[pin]!.legs[0]!]?.net ?? -1;
-  for (const u of units)
-    u.pins.forEach((_, k) => {
-      const t = netOf(u, k);
-      if (t >= 0) pins[t]!++;
-    });
-
   // Separate circuits are drawn next to each other.
-  const group = units.map((_, i) => i);
-  const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i]!)));
-  const first = new Map<string, number>();
-  units.forEach((u, i) => {
-    const join = (key: string): void => {
-      const other = first.get(key);
-      if (other === undefined) first.set(key, i);
-      else group[find(i)] = find(other);
-    };
-    join(`part ${u.part}`);
-    u.pins.forEach((_, k) => join(`net ${netOf(u, k)}`));
-  });
-  const circuits = new Map<number, Unit[]>();
-  units.forEach((u, i) => {
-    const g = find(i);
-    circuits.set(g, [...(circuits.get(g) ?? []), u]);
-  });
-
-  const sheets = [...circuits.values()].map((list) => {
-    const local = new Map<number, number>();
-    const items = list.map((unit): Item => {
-      const nets = unit.pins.map((_, k) => {
-        const t = netOf(unit, k);
-        if (t < 0 || pins[t]! < 2) return -1;
-        if (!local.has(t)) local.set(t, local.size);
-        return local.get(t)!;
-      });
-      return {
-        unit,
-        nets,
-        up: unit.pins.findIndex((p) => p.side === 'up'),
-        down: unit.pins.findIndex((p) => p.side === 'down'),
-        sides: unit.pins.flatMap((p, k) => (p.side === 'left' || p.side === 'right' ? [k] : [])),
-      };
-    });
-    const names = [...local.keys()];
-    const height = heights(list, names.length, (u, pin) => items[u]!.nets[pin]!);
-    const { plan, stances } = arrange(items, height);
-    return measure(items, stances, plan.ord, names, room);
-  });
-  return pack(sheets);
+  return pack(
+    islandsOf(nl).map(({ items, names, height }) => {
+      const { plan, stances } = arrange(items, height);
+      return measure(items, stances, plan.ord, names, room);
+    }),
+  );
 }
 
 function measure(

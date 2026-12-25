@@ -46,7 +46,7 @@ const { VOID, INK, SLATE, STEEL, FOG, BONE, AMBER, COPPER, BRICK, LIME } = SLOT;
 // ------------------------------------------------------------------ what it says
 
 /** The pixel font only has capitals, but "mV" must not turn into "MV": it has an m of its own. */
-const small = (s: string): string => s.replace(/(\d ?)m(?=[AVΩWsFH])/g, '$1ₘ').replace(/^-/, '−');
+export const small = (s: string): string => s.replace(/(\d ?)m(?=[AVΩWsFH])/g, '$1ₘ').replace(/^-/, '−');
 
 /** One of the three lights of an RGB LED, by the name of its symbol. */
 const lightOf = (sub: string) => arrayLeds('rgb', null).find((l) => l.leg === sub)!;

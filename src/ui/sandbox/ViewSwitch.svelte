@@ -1,10 +1,11 @@
 <script lang="ts" module>
-  export type View = 'bench' | 'schematic';
+  export type View = 'bench' | 'schematic' | 'charges';
 
-  /** The ways to look at a circuit, in the order of their keys (1, 2). */
+  /** The ways to look at a circuit, in the order of their keys (1, 2, 3). */
   export const VIEWS: readonly { id: View; name: string; icon: IconName; title: string }[] = [
     { id: 'bench', name: 'Bench', icon: 'breadboard', title: 'The parts and wires as you put them down' },
     { id: 'schematic', name: 'Schematic', icon: 'schematic', title: 'The same circuit, drawn in symbols' },
+    { id: 'charges', name: 'Charges', icon: 'charges', title: 'What the charges do: height is voltage' },
   ];
 </script>
 

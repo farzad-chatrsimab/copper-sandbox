@@ -88,7 +88,8 @@ const resistorShape =
     return true;
   };
 
-function bandColor(b: Band): { c: number; shine: boolean } {
+/** The colour of one band of a resistor. */
+export function bandColor(b: Band): { c: number; shine: boolean } {
   if (b.kind === 'digit') return { c: BAND.digits[b.digit]!, shine: false };
   if (b.kind === 'mult') {
     if (b.exp === -1) return { c: BAND.gold, shine: true };

@@ -32,7 +32,8 @@
     /** What this is, for people who can't see it, and what it says. */
     label: string;
     summary: string;
-    draw: (ctx: CanvasRenderingContext2D, frame: DiagramFrame) => void;
+    /** Draws one frame. True when something is still on its way, so that there have to be more. */
+    draw: (ctx: CanvasRenderingContext2D, frame: DiagramFrame) => boolean | void;
     /** The paths of the current's dots. */
     segments: Segment[];
     /** Whatever else the picture depends on. */
@@ -67,8 +68,9 @@
       if (settings.data.currentDots) flow.advance(segments, dt, settings.data.flow === 'electron');
       invalidate();
     }
-    if (ctx && ctl.width > 0 && ctl.height > 0)
-      draw(ctx, { camera: ctl.camera, width: ctl.width, height: ctl.height, dpr, flow, clock });
+    if (!ctx || ctl.width <= 0 || ctl.height <= 0) return;
+    if (draw(ctx, { camera: ctl.camera, width: ctl.width, height: ctl.height, dpr, flow, clock }))
+      invalidate();
   }
 
   function resize(): void {
