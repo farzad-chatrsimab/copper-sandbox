@@ -45,6 +45,10 @@ export function inSeries(nl: Netlist, start: CompiledPart, leg: number): Compile
  */
 export function followCurrent(nl: Netlist, amps: Float64Array, start: CompiledPart): CompiledPart[] {
   const path: CompiledPart[] = [];
+  const into = (l: { part: CompiledPart; leg: number }): number => amps[l.part.legBase + l.leg]!;
+  // Where it goes in: once there, it is round, however much others may take from that point.
+  const legs = start.legs.map((_, leg) => ({ part: start, leg }));
+  const home = legs.reduce((a, b) => (into(b) > into(a) ? b : a));
   let part = start;
   for (;;) {
     let exit = -1;
@@ -60,9 +64,9 @@ export function followCurrent(nl: Netlist, amps: Float64Array, start: CompiledPa
     let next: CompiledPart | null = null;
     most = 1e-9;
     for (const l of legsOn(nl, part.legs[exit]!.net)) {
-      const a = amps[l.part.legBase + l.leg]!;
-      if (l.part !== part && a > most) {
-        most = a;
+      if (l.part === start && l.leg === home.leg) return path;
+      if (l.part !== part && into(l) > most) {
+        most = into(l);
         next = l.part;
       }
     }
@@ -70,6 +74,16 @@ export function followCurrent(nl: Netlist, amps: Float64Array, start: CompiledPa
     path.push(next);
     part = next;
   }
+}
+
+/** Whether two parts take their current from the same point, and send it on to the same point. */
+export function sideBySide(amps: Float64Array, a: CompiledPart, b: CompiledPart): boolean {
+  const ends = (p: CompiledPart): string => {
+    const legs = p.legs.map((l, i) => ({ net: l.net, amps: amps[p.legBase + i]! }));
+    legs.sort((q, r) => q.amps - r.amps);
+    return `${legs[0]!.net} ${legs.at(-1)!.net}`;
+  };
+  return ends(a) === ends(b);
 }
 
 /** The part on a leg's net that brings the most current to it (or takes the most away). */

@@ -15,7 +15,10 @@ export type Read = (t: Trial) => number;
 export interface ResistorOptions {
   /** The leg to put a new one at (leg 0 unless told otherwise). */
   leg?: number;
-  /** The resistor to change. Left out: one already in series, if there is one. Null: add one. */
+  /**
+   * The resistor to change. Left out: one already in series, if there is one and changing it
+   * helps. Null: add one.
+   */
   swap?: CompiledPart | null;
   /** Other changes made at the same time. */
   with?: Change[];
@@ -32,6 +35,10 @@ export interface ResistorFix {
   ohms: number;
   watts: number;
 }
+
+/** The range to look for a resistor in (Ω): from a bit of wire to the biggest in the drawer. */
+const LEAST = 1e-3;
+const MOST = 10e6;
 
 export class Case {
   readonly scene: Scene;
@@ -74,6 +81,13 @@ export class Case {
     return [...new Set(all)].filter((p) => p !== this.part && !damageOf(p.type, p.props));
   }
 
+  /** Whether `read` is still over 1, at this moment or in the end, with some changes made. */
+  still(read: Read, changes: Change[]): boolean {
+    const t = this.scene.try(changes);
+    t.preheat(this.id);
+    return (t.now() && read(t) > 1) || (t.settle() && read(t) > 1);
+  }
+
   /**
    * How to judge a change: by how things end up, if the trouble would still be there then;
    * otherwise (something was switching or discharging) by that very moment.
@@ -102,7 +116,7 @@ export class Case {
     }
     const base = o.with ?? [];
     const judged = this.judge(read, base);
-    const t = this.scene.try(swap ? base : [...base, { part: this.id, leg: o.leg ?? 0, series: 1 }]);
+    const t = this.scene.try(swap ? base : [...base, { part: this.id, leg: o.leg ?? 0, series: LEAST }]);
     t.preheat(this.id);
     /** The worst it gets with this resistor, and the heat in the resistor then. */
     const at = (ohms: number): { load: number; heat: number } => {
@@ -118,21 +132,40 @@ export class Case {
       }
       return { load, heat };
     };
-    const most = 10e6;
-    let lo = 1;
-    let hi = most;
-    // Even the biggest one doesn't help, or the trouble isn't there to begin with.
-    if (!(at(hi).load <= 1) || at(lo).load <= 1) return null;
-    while (hi / lo > 1.0005) {
-      const mid = Math.sqrt(lo * hi);
-      if (at(mid).load <= 1) hi = mid;
-      else lo = mid;
+    /** The smallest value that does it (null: not even the biggest one). */
+    const enough = (): number | null => {
+      let lo = LEAST;
+      let hi = MOST;
+      if (!(at(hi).load <= 1)) return null;
+      if (at(lo).load <= 1) return lo;
+      while (hi / lo > 1.0005) {
+        const mid = Math.sqrt(lo * hi);
+        if (at(mid).load <= 1) hi = mid;
+        else lo = mid;
+      }
+      return hi;
+    };
+    let exact = enough();
+    // It doesn't help here, but one at another leg may.
+    if (exact === null) return swap && !o.swap ? this.resistor(read, { ...o, swap: null }) : null;
+    // Something else may be dragging a battery down right now. That won't last (it breaks, or
+    // gets mended), and then the resistor has to do with all of the battery's volts.
+    t.set(id, { ohms: exact });
+    judged(t);
+    const tired = this.scene.netlist.parts.filter((p) => p.type === 'battery' && t.dragged(p.id, id) > 0.1);
+    for (const p of tired) {
+      settings.push({ part: p.id, props: { rint: 0 } });
+      const fresh = enough();
+      if (fresh === null) settings.pop();
+      else exact = fresh;
     }
+    // There is no trouble to begin with.
+    if (exact === LEAST) return null;
     // The next standard value up that can also stand its own heat.
-    for (const ohms of eValues(nextUp(hi), most)) {
+    for (const ohms of eValues(nextUp(Math.max(1, exact)), MOST)) {
       const { load, heat } = at(ohms);
       const watts = ratingFor(heat);
-      if (load <= 1.05 && watts) return { swap, exact: hi, ohms, watts };
+      if (load <= 1.05 && watts) return { swap, exact, ohms, watts };
     }
     return null;
   }
@@ -157,22 +190,34 @@ export class Case {
     if (!r.swap)
       return {
         kind: 'place',
-        label: `Get ${an(`${ohm(r.ohms)}${this.power(r)} resistor`)}`,
+        label: `Get ${this.extra(r)}`,
         type: 'resistor',
         props: { ohms: r.ohms, watts: r.watts },
       };
-    const watts = Math.max(r.watts, r.swap.props.watts as number);
-    return this.change(`${this.advise(r)}${what && ` and ${what}`}`, [
-      { part: r.swap.id, props: { ohms: r.ohms, watts } },
-      ...also,
-    ]);
+    return this.change(`${this.advise(r)}${what && ` and ${what}`}`, [this.swapped(r), ...also]);
+  }
+
+  /** Give the resistor that is already there its new value (and size, if it needs a bigger one). */
+  swapped(r: ResistorFix): PartChange {
+    const watts = Math.max(r.watts, r.swap!.props.watts as number);
+    return { part: r.swap!.id, props: { ohms: r.ohms, watts } };
+  }
+
+  /** The same resistor as a change to try out, at a leg of this part if it is an extra one. */
+  fitted(r: ResistorFix, leg = 0): Change {
+    return r.swap ? { part: r.swap.id, props: { ohms: r.ohms } } : { part: this.id, leg, series: r.ohms };
   }
 
   /** "Put a 390 Ω resistor in series with it" or "Change R1 to 390 Ω". */
   advise(r: ResistorFix, where = 'in series with it'): string {
     return r.swap
       ? `Change ${r.swap.label} to ${ohm(r.ohms)}${this.power(r)}`
-      : `Put ${an(`${ohm(r.ohms)}${this.power(r)} resistor`)} ${where}`;
+      : `Put ${this.extra(r)} ${where}`;
+  }
+
+  /** "a 390 Ω resistor". */
+  extra(r: ResistorFix): string {
+    return an(`${ohm(r.ohms)}${this.power(r)} resistor`);
   }
 
   /** ", 1 W" when a resistor has to be bigger than the usual quarter watt. */

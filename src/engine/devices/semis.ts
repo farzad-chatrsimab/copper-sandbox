@@ -62,6 +62,11 @@ export function diodeModelFor(type: string, props: Props): DiodeModel {
 
 /** Backwards by more than this (V), an LED or a buzzer that never worked is in the wrong way round. */
 const BACKWARDS = 2.5;
+/**
+ * Carrying current the right way for this long (s) proves that a part isn't in backwards. The
+ * wobble as the power comes on is over sooner, and proves nothing.
+ */
+const PROOF = 1e-5;
 
 /** A diode with series resistance: anode → Rs → junction → cathode. */
 export class Diode extends Device {
@@ -72,8 +77,8 @@ export class Diode extends Device {
   /** Forward current as a fraction of the most an LED is made for. */
   private readonly bright = this.gauge(0.05, 2);
   private readonly backwards = this.gauge(0.3, 0.1);
-  /** It has conducted since it was put in, so it can't be the wrong way round. */
-  private worked = false;
+  /** How long it has conducted since it was wired up like this (s), see {@link PROOF}. */
+  private worked = 0;
 
   constructor(ctx: DeviceContext) {
     super(ctx);
@@ -127,8 +132,9 @@ export class Diode extends Device {
     if (info.h > 0 && !this.damage) {
       const i = this.current(x);
       if (this.type === 'led') this.bright.step(Math.max(0, i) / LED_MAX_CURRENT, info.h);
-      if (i > 1e-4) this.worked = true;
-      this.backwards.step(this.worked ? 0 : Math.max(0, -this.vak(x)) / BACKWARDS, info.h);
+      if (i > 1e-4) this.worked = Math.min(PROOF, this.worked + info.h);
+      const against = this.worked < PROOF ? Math.max(0, -this.vak(x)) : 0;
+      this.backwards.step(against / BACKWARDS, info.h);
     }
     return this.warm(x, info);
   }
@@ -163,16 +169,20 @@ export class Diode extends Device {
 
   protected override renew(): void {
     this.j.vd = 0;
-    this.worked = false;
+    this.worked = 0;
+  }
+
+  protected override rewired(): void {
+    this.worked = 0;
   }
 
   protected override save(): number[] {
-    return [this.j.vd, this.worked ? 1 : 0];
+    return [this.j.vd, this.worked];
   }
 
   protected override load(d: number[]): void {
     this.j.vd = d[0] ?? 0;
-    this.worked = d[1] === 1;
+    this.worked = d[1] ?? 0;
   }
 
   protected override readouts(x: Float64Array): Readouts {
@@ -532,6 +542,10 @@ export class Mosfet extends Device {
   private readonly vgsmax: number;
   /** Drain current as a fraction of its rating. */
   private readonly load_ = this.gauge(0.1, 1);
+  /** Climbs past 1 when current keeps coming in at the wrong end. */
+  private readonly backwards = this.gauge(0.3, 0.1);
+  /** How long it has carried current the right way since it was wired up like this (s). */
+  private worked = 0;
   private readonly spikes: Spikes;
   private sv = -1;
   private readonly id_: number;
@@ -661,6 +675,16 @@ export class Mosfet extends Device {
     return [idrain, ig, -idrain - ig];
   }
 
+  /**
+   * Current comes in at the wrong end and gets past a gate that is off: that way round there is
+   * always the body diode. (With the gate on, a MOSFET conducts either way.)
+   */
+  private reversed(x: Float64Array): boolean {
+    const vds = this.p * (this.v(x, this.d) - this.v(x, this.s));
+    const vgd = this.p * (this.v(x, this.g) - this.v(x, this.d));
+    return vds < 0 && vgd < this.vth && Math.abs(this.currents(x)[0]) > 1e-3;
+  }
+
   legCurrents(x: Float64Array, out: Float64Array, o: number): void {
     const [id, ig, is] = this.currents(x);
     out[o + this.id_] = id;
@@ -682,7 +706,10 @@ export class Mosfet extends Device {
         return true;
       }
       const vds = this.p * (this.v(x, this.d) - this.v(x, this.s));
-      this.load_.step(Math.abs(this.currents(x)[0]) / this.idmax, info.h);
+      const id = this.p * this.currents(x)[0];
+      this.load_.step(Math.abs(id) / this.idmax, info.h);
+      if (id > 1e-3) this.worked = Math.min(PROOF, this.worked + info.h);
+      this.backwards.step(this.worked < PROOF && this.reversed(x) ? 2 : 0, info.h);
       const { began, tooMuch } = this.spikes.step(-this.body.current(-vds), vds, info.h);
       if (tooMuch) {
         this.fail(
@@ -710,6 +737,7 @@ export class Mosfet extends Device {
       gate: Math.abs(this.v(x, this.g) - this.v(x, this.s)),
       watts: Math.max(0, this.heat(x)),
       rated: this.idmax,
+      reverse: this.reversed(x) ? 1 : 0,
     };
   }
 
@@ -719,6 +747,7 @@ export class Mosfet extends Device {
     return [
       ...super.strains(x),
       overCurrent('transistor-overloaded', this.load_, facts, this.idmax),
+      { code: 'backwards', ratio: this.backwards.value, now: facts.reverse === 1, facts },
       {
         code: 'gate-over',
         ratio: facts.gate! / this.vgsmax,
@@ -742,16 +771,21 @@ export class Mosfet extends Device {
     this.load([]);
   }
 
+  protected override rewired(): void {
+    this.worked = 0;
+  }
+
   protected override save(): number[] {
-    return [this.vgs, this.vds, this.body.vd, ...this.gate.save(), ...this.spikes.save()];
+    return [this.vgs, this.vds, this.body.vd, this.worked, ...this.gate.save(), ...this.spikes.save()];
   }
 
   protected override load(d: number[]): void {
     this.vgs = d[0] ?? 0;
     this.vds = d[1] ?? 0;
     this.body.vd = d[2] ?? 0;
-    this.gate.load(d.slice(3, 3 + SAVED));
-    this.spikes.load(d.slice(3 + SAVED));
+    this.worked = d[3] ?? 0;
+    this.gate.load(d.slice(4, 4 + SAVED));
+    this.spikes.load(d.slice(4 + SAVED));
   }
 
   protected override readouts(x: Float64Array): Readouts {

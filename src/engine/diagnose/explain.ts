@@ -5,7 +5,7 @@
  * of thumb.
  */
 import type { CompiledPart } from '../netlist';
-import { damageOf, damageText } from '../parts/damage';
+import { damageOf, damageProps, damageText } from '../parts/damage';
 import { heatSpec } from '../parts/heat';
 import {
   BATTERIES,
@@ -20,11 +20,11 @@ import {
   MOTOR,
   RELAYS,
 } from '../parts/models';
-import type { Diagnostic, FixAction, Severity } from '../types';
+import type { Diagnostic, FixAction, PartChange, Props, Severity } from '../types';
 import { eValues } from '../units';
-import type { Case, Read, ResistorFix } from './case';
-import { busiest, followCurrent, inSeries } from './trace';
-import { EXTRA, type Change } from './whatif';
+import { Case, type Read, type ResistorFix } from './case';
+import { busiest, followCurrent, inSeries, sideBySide } from './trace';
+import { EXTRA, type Change, type Harm } from './whatif';
 import { A, V, W, an, celsius, list, named, ohm, rating, ratingFor } from './words';
 
 interface Explanation {
@@ -37,7 +37,7 @@ interface Explanation {
   parts?: string[];
 }
 
-type Explain = (c: Case) => Explanation | null;
+type Explain = (c: Case, code: string) => Explanation | null;
 
 const f = (c: Case, key: string): number => c.facts[key] ?? 0;
 
@@ -82,15 +82,14 @@ const ledCurrent =
 
 const led: Explain = (c) => {
   const i = A(f(c, 'amps'));
-  if (c.broken && f(c, 'reverse'))
+  if (f(c, 'reverse'))
     return {
-      title: `${c.name} burned out`,
-      detail: `It was in backwards, and ${V(f(c, 'volts'))} is more than an LED can hold off that way round. It broke down and ${i} rushed through it.`,
+      title: c.say(`${c.name} burned out`, `${c.name} is in backwards`),
+      detail: `It ${c.say('was', 'is')} in backwards, and ${V(f(c, 'volts'))} is more than an LED can hold off that way round. It ${c.say('broke', 'breaks')} down and ${i} ${c.say('rushed', 'rushes')} through it.`,
       ...turnLed(c),
     };
+  // Several in a row suffer the same current.
   const row = [c.part, ...c.series().filter(isLed)].sort((p, q) => p.index - q.index);
-  // Several in a row suffer the same current: the first one speaks for all of them.
-  if (!c.broken && row[0] !== c.part) return null;
   const many = !c.broken && row.length > 1;
   const r = c.resistor(ledCurrent(c.id));
   const why = r?.swap
@@ -135,7 +134,8 @@ function turnLed(c: Case): { fix: string; actions: FixAction[] } {
   };
 }
 
-const backwards: Explain = (c) => {
+const backwards: Explain = (c, code) => {
+  if (c.part.type.endsWith('mos')) return mosfet(c, code);
   const nl = c.scene.netlist;
   const [a, k] = c.part.legs.map((l) => l.net) as [number, number];
   // Two of them back to back: one is always the wrong way round, and meant to be.
@@ -350,9 +350,7 @@ const zener: Explain = (c) => {
   let actions: FixAction[] = r ? [c.fit(r)] : [];
   if (wrong && r) {
     // The resistor has to survive until the Zener is turned, too.
-    const t = c.scene.try(
-      r.swap ? [{ part: r.swap.id, props: { ohms: r.ohms } }] : [{ part: c.id, leg: 0, series: r.ohms }],
-    );
+    const t = c.scene.try([c.fitted(r)]);
     if (t.settle()) r.watts = Math.max(r.watts, ratingFor(t.heat(r.swap?.id ?? EXTRA)) ?? 2);
     const both = c.fit(r, [turned], `turn ${c.name} round`);
     fix = both.kind === 'change' ? `${c.advise(r)} and ${round}.` : `${c.advise(r)} first, then ${round}.`;
@@ -387,30 +385,93 @@ function bigMosfet(type: string): { advice: string; actions: FixAction[] } {
   };
 }
 
-const bjt: Explain = (c) => {
+/** What a transistor switches sits at this leg. */
+const loadLeg = (c: Case): string => (c.part.type.endsWith('mos') ? 'D' : 'C');
+
+/** What flows through a transistor and heats it, against what it can take. */
+const strain =
+  (c: Case, max: number): Read =>
+  (t) =>
+    Math.max(Math.abs(t.amps(c.id, loadLeg(c))) / max, t.heatLoad(c.id));
+
+/** The resistor in series with one leg, if there is one. */
+const resistorAt = (c: Case, leg: string): CompiledPart | null =>
+  inSeries(c.scene.netlist, c.part, c.leg(leg)).find((p) => p.type === 'resistor') ?? null;
+
+/** Something in front of a base that lets in far too much (and at the collector, if need be). */
+function baseResistor(c: Case, icmax: number): { fix: string; actions?: FixAction[] } {
+  const r = c.resistor((t) => Math.abs(t.amps(c.id, 'B')) / 0.01, {
+    leg: c.leg('B'),
+    swap: resistorAt(c, 'B'),
+  });
+  if (!r) return { fix: 'Put a resistor in front of its base (1 kΩ is a good start).' };
+  const fix = `${c.advise(r, 'in front of its base')}.`;
+  // With its base in order, what goes from collector to emitter can still be too much for it.
+  const set = [c.fitted(r, c.leg('B'))];
+  const load = strain(c, icmax);
+  if (!c.still(load, set)) return { fix, actions: [c.fit(r)] };
+  const more = c.resistor((t) => load(t) / 0.7, {
+    leg: c.leg('C'),
+    swap: resistorAt(c, 'C') ?? resistorAt(c, 'E'),
+    with: set,
+  });
+  if (!more)
+    return {
+      fix: `${fix} Something has to hold back the current at its collector as well.`,
+      actions: [c.fit(r)],
+    };
+  const both =
+    r.swap && more.swap ? [c.fit(r, [c.swapped(more)], `${more.swap.label} to ${ohm(more.ohms)}`)] : null;
+  return {
+    fix: `${fix} ${c.advise(more, 'at its collector')} as well: nothing else holds the current back there.`,
+    // What has to be wired up comes first: a new transistor is no use before that.
+    actions:
+      both ?? [c.fit(r), c.fit(more)].sort((a, b) => Number(b.kind === 'place') - Number(a.kind === 'place')),
+  };
+}
+
+/** For a transistor with nothing to switch: just wire from the battery to it and back. */
+const nothingElse = (c: Case): string =>
+  culprits(c).path.length
+    ? ''
+    : ` Apart from ${c.name}, there ${c.say('was', 'is')} only wire in the way of the current.`;
+
+/** What such a transistor needs. */
+function somethingElse(c: Case, max: number): { fix: string; actions?: FixAction[] } {
+  const leg = loadLeg(c);
+  const load = strain(c, max);
+  const r = c.resistor((t) => load(t) / 0.7, { leg: c.leg(leg), swap: null });
+  return {
+    fix: `Put the part it has to switch at its ${leg === 'D' ? 'drain' : 'collector'}${r ? `, or at least ${c.extra(r)}` : ''}: something has to hold the current back.`,
+    ...(r ? { actions: [c.fit(r)] } : {}),
+  };
+}
+
+const bjt: Explain = (c, code) => {
   const model = String(c.part.props.model);
   const m = BJTS[model]!;
   const amps = f(c, 'amps');
-  const over = amps > m.icmax * 1.05;
+  const over = code === 'transistor-overloaded' || amps > m.icmax * 1.05;
   const nl = c.scene.netlist;
 
-  // Hardly anything held the base current back.
-  if (f(c, 'base') > 0.05 && f(c, 'base') > amps / 5) {
-    const r = c.resistor((t) => Math.abs(t.amps(c.id, 'B')) / 0.01, { leg: c.leg('B'), swap: null });
+  if (f(c, 'base') > 0.05 && f(c, 'base') > amps / 5)
     return {
       title: hot(c),
       detail: `${A(f(c, 'base'))} ${c.say('rushed', 'flows')} into its base, where a few milliamps are plenty. To the current, the base is just a diode: nothing inside holds it back.`,
-      fix: r
-        ? `${c.advise(r, 'in front of its base')}.`
-        : 'Put a resistor in front of its base (1 kΩ is a good start).',
-      ...(r ? { actions: [c.fit(r)] } : {}),
+      ...baseResistor(c, m.icmax),
     };
-  }
 
+  const alone = nothingElse(c);
   const detail = over
-    ? `${A(amps)} ${c.say('went', 'flows')} through it, and ${an(model)} is made for ${A(m.icmax)} at most.${c.broken ? ` ${damageText(c.part.type, 'short')}` : ''}`
-    : `It ${c.say('was', 'is')} only half switched on: ${V(f(c, 'volts'))} ${c.say('was', 'is')} left across it while ${A(amps)} ${c.say('flowed', 'flows')}. That makes ${W(f(c, 'watts'))} of heat, and it can get rid of about ${W(m.pmax)}.${outlook(c)}`;
+    ? `${A(amps)} ${c.say('went', 'flows')} through it, and ${an(model)} is made for ${A(m.icmax)} at most.${alone}${c.broken ? ` ${damageText(c.part.type, 'short')}` : ''}`
+    : `It ${c.say('was', 'is')} only half switched on: ${V(f(c, 'volts'))} ${c.say('was', 'is')} left across it while ${A(amps)} ${c.say('flowed', 'flows')}. That makes ${W(f(c, 'watts'))} of heat, and it can get rid of about ${W(m.pmax)}.${outlook(c)}${alone}`;
   const title = over ? c.say(`${c.name} burned out`, `${c.name} carries too much current`) : hot(c);
+  if (alone) {
+    // Its base may be next: with nothing at the collector, does that let in too much as well?
+    const open = [{ part: c.id, leg: c.leg('C'), series: 10e6 }];
+    const flooded = c.still((t) => Math.abs(t.amps(c.id, 'B')) / 0.05, open);
+    return { title, detail, ...(flooded ? baseResistor(c, m.icmax) : somethingElse(c, m.icmax)) };
+  }
 
   // More base current, a sturdier model with the same legs, or both.
   const rb = busiest(nl, c.scene.moment.amps, c.part, c.leg('B'), ['resistor']);
@@ -457,25 +518,52 @@ const bjt: Explain = (c) => {
   return { title, detail, fix: big.advice, actions: big.actions };
 };
 
-const mosfet: Explain = (c) => {
+const mosfet: Explain = (c, code) => {
   const model = String(c.part.props.model);
   const m = MOSFETS[model]!;
   const amps = f(c, 'amps');
-  const over = amps > m.idmax * 1.05;
+  const over = code === 'transistor-overloaded' || amps > m.idmax * 1.05;
   const title = over ? c.say(`${c.name} burned out`, `${c.name} carries too much current`) : hot(c);
+  const much = `${A(amps)} ${c.say('went', 'flows')} through it, and ${an(model)} is made for ${A(m.idmax)} at most.`;
+  const heat = `${V(f(c, 'volts'))} ${c.say('was', 'is')} left across it while ${A(amps)} ${c.say('flowed', 'flows')}. That makes ${W(f(c, 'watts'))} of heat, and it can get rid of about ${W(m.pmax)}.${outlook(c)}`;
+  const alone = nothingElse(c);
+  if (f(c, 'reverse')) {
+    const p = m.polarity === 'p';
+    const way =
+      `${c.say('came', 'comes')} in at its ${p ? 'drain' : 'source'} and ${c.say('went', 'goes')} out at its ${p ? 'source' : 'drain'}. ` +
+      'That way round a MOSFET is just a diode, whatever its gate does';
+    const mild = code === 'backwards';
+    // When it suffers from that, there is another warning that says so.
+    if (mild && (amps > m.idmax || f(c, 'watts') > m.pmax)) return null;
+    return {
+      title: mild ? `${c.name} is in backwards` : title,
+      detail: mild
+        ? `Current ${way}, so it can't switch anything off.`
+        : `It ${c.say('was', 'is')} in backwards: the current ${way}${over ? `. ${much}` : `: ${heat}`}`,
+      fix: `Swap its drain and its source. The source of ${p ? 'a P-channel' : 'an N-channel'} MOSFET goes on the ${p ? '+' : '−'} side, and what it switches goes on its drain.`,
+    };
+  }
   if (over) {
     const big = bigMosfet(c.part.type);
     const small = m.idmax < 1;
+    const detail = `${much}${alone}${c.broken ? ` ${damageText(c.part.type, 'short')}` : ''}`;
+    if (alone) return { title, detail, ...somethingElse(c, m.idmax) };
     return {
       title,
-      detail: `${A(amps)} ${c.say('went', 'flows')} through it, and ${an(model)} is made for ${A(m.idmax)} at most.${c.broken ? ` ${damageText(c.part.type, 'short')}` : ''}`,
+      detail,
       fix: small ? big.advice : 'Let less current through it: put more resistance in series with the load.',
       ...(small ? { actions: big.actions } : {}),
     };
   }
+  if (alone)
+    return {
+      title,
+      detail: `It ${c.say('was', 'is')} only half switched on: ${heat}${alone}`,
+      ...somethingElse(c, m.idmax),
+    };
   return {
     title,
-    detail: `It ${c.say('was', 'is')} only half switched on: ${V(f(c, 'volts'))} ${c.say('was', 'is')} left across it while ${A(amps)} ${c.say('flowed', 'flows')}. That makes ${W(f(c, 'watts'))} of heat, and it can get rid of about ${W(m.pmax)}.${outlook(c)}`,
+    detail: `It ${c.say('was', 'is')} only half switched on: ${heat}`,
     fix: `Give its gate more voltage. It ${c.say('got', 'gets')} ${V(f(c, 'gate'))}, and it only starts to switch on at ${V(m.vth)}: aim for ${V(m.vth + 3)} or more.`,
   };
 };
@@ -534,7 +622,7 @@ const gate: Explain = (c) => {
   };
 };
 
-const transistor: Explain = (c) => {
+const transistor: Explain = (c, code) => {
   const fet = c.part.type.endsWith('mos');
   // Switching LEDs with nothing to hold their current back: that is what needs fixing.
   const leg = c.leg(fet ? 'D' : 'C');
@@ -554,7 +642,7 @@ const transistor: Explain = (c) => {
         actions: [c.fit(r)],
       };
   }
-  return fet ? mosfet(c) : bjt(c);
+  return (fet ? mosfet : bjt)(c, code);
 };
 
 // ------------------------------------------------------------------ capacitors
@@ -631,7 +719,7 @@ const ceramic: Explain = (c) => {
   };
 };
 
-const capacitor: Explain = (c) => (c.part.type === 'electrolytic' ? electrolytic(c) : ceramic(c));
+const capacitor: Explain = (c, code) => (c.part.type === 'electrolytic' ? electrolytic : ceramic)(c, code);
 
 // ------------------------------------------------------------------ things that move and glow
 
@@ -639,12 +727,14 @@ const bulb: Explain = (c) => {
   const volts = f(c, 'volts');
   const rated = f(c, 'rated');
   const over: Read = (t) => Math.abs(t.volts(c.id, 'a', 'b'));
-  // Another bulb that would get close to the voltage it is made for.
+  // Another bulb that would get close to the voltage it is made for (and not far more on the way).
   const kinds = Object.entries(BULBS)
+    .filter(([kind]) => kind !== c.part.props.kind)
     .map(([kind, m]) => {
       const t = c.scene.try([{ part: c.id, props: { kind } }]);
       t.preheat(c.id);
-      return { kind, m, ratio: t.settle() ? over(t) / m.volts : Infinity };
+      const volts = Math.max(t.now() ? over(t) : Infinity, t.settle() ? over(t) : Infinity);
+      return { kind, m, ratio: volts / m.volts };
     })
     .filter((k) => k.ratio <= 1.1 && k.ratio > 0.6)
     .sort((a, b) => b.ratio - a.ratio);
@@ -769,69 +859,210 @@ const relayWeak: Explain = (c) => {
 const THROUGH = ['switch', 'slide', 'button', 'fuse', 'battery'];
 
 /** Who the current went through, apart from switches and the like. */
-function culprits(c: Case): { path: CompiledPart[]; broken: CompiledPart | undefined } {
-  const nl = c.scene.netlist;
-  const round = followCurrent(nl, c.scene.moment.amps, c.part);
+function culprits(c: Case): { path: CompiledPart[]; shorts: CompiledPart[] } {
+  const { netlist, moment } = c.scene;
+  const round = followCurrent(netlist, moment.amps, c.part);
+  const melted = netlist.parts.filter((p) => damageOf(p.type, p.props) === 'short');
+  const inPath = melted.filter((p) => round.includes(p));
   return {
     path: round.filter((p) => !THROUGH.includes(p.type)),
-    broken: round.find((p) => damageOf(p.type, p.props) === 'short'),
+    // Two that melted side by side share the current: replacing one is no use.
+    shorts: melted.filter((p) => inPath.some((q) => q === p || sideBySide(moment.amps, p, q))),
   };
 }
+
+const names = (parts: CompiledPart[]): string => list(parts.map((p) => p.label));
+
+/** "D1 is broken inside and lets the current straight through". */
+const melted = (parts: CompiledPart[]): string =>
+  `${names(parts)} ${parts.length > 1 ? 'are' : 'is'} broken inside and ${parts.length > 1 ? 'let' : 'lets'} the current straight through`;
+
+const sameWay = (parts: CompiledPart[]): string =>
+  `${parts.length > 1 ? 'new ones' : 'a new one'} would go the same way`;
+
+/** The broken parts in working order, to try out what would happen then. */
+const mending = (parts: CompiledPart[]): Change[] =>
+  parts.map((p) => ({ part: p.id, props: damageProps(p.type, '') }));
+
+/** The changes behind a button, as something to try out. */
+const trying = (c: Case, changes: PartChange[]): Change[] =>
+  changes.flatMap((q): Change[] => [
+    ...(q.flip ? [{ part: q.part, flip: true as const }] : []),
+    { part: q.part, props: { ...damageProps(c.scene.part(q.part).type, ''), ...q.props } },
+  ]);
+
+/** What is left to do once the cause is dealt with: for a button, and in words. */
+interface Rest {
+  changes: PartChange[];
+  label: string;
+  words: string;
+}
+
+/** What would go wrong next if the broken parts were simply replaced, and the cure for that. */
+interface Sequel {
+  /** Who it would happen to. */
+  who: string;
+  detail: string;
+  /** The cure, and the replacing after it. */
+  fix: string;
+  actions: FixAction[];
+}
+
+function sequel(h: Harm, rest: (done: PartChange[]) => Rest): Sequel | null {
+  const c = new Case(h.sim, h.moment, h.part, h.facts, false);
+  const d = explain(c, h.code);
+  if (!d?.fix) return null;
+  const who = names((d.parts ?? [h.part]).map((id) => c.scene.part(id)));
+  const actions = d.actions ?? [];
+  const first = actions.find((a) => a.kind === 'change');
+  const left = rest(first?.changes ?? []);
+  return {
+    who,
+    detail: d.detail,
+    fix: left.changes.length ? `See to ${who} first. ${d.fix} Then ${left.words}.` : d.fix,
+    actions: actions.map((a) => {
+      if (a.kind !== 'change') return a;
+      const { label, changes } = rest(a.changes);
+      if (!changes.length) return a;
+      return { ...a, label: `${a.label} and ${label}`, changes: [...a.changes, ...changes] };
+    }),
+  };
+}
+
+/** So big that it never blows: to see what the rest of the circuit would do. */
+const NEVER = 1e6;
 
 const fuse: Explain = (c) => {
   const amps = f(c, 'amps');
   const own = c.part.props.amps as number;
-  const { path, broken } = culprits(c);
-  const bigger = FUSES.find((q) => q.amps >= amps)?.amps;
-  const names = list(path.map(named));
-  let fix: string;
-  const actions: FixAction[] = [];
-  if (broken) {
-    fix = `${broken.label} is broken inside and lets the current straight through. Replace it first, then the fuse.`;
-    actions.push({
-      kind: 'change',
-      label: `Replace ${broken.label} and ${c.name}`,
-      changes: [{ part: broken.id }, { part: c.id }],
-    });
-  } else if (!path.length) {
-    fix =
-      'Nothing but wire was in the way of the current: that is a short circuit. Find the shortcut, put a part in the way, then replace the fuse.';
-  } else {
-    fix = `The current went through ${names}, which ${path.length > 1 ? "don't" : "doesn't"} hold it back enough.`;
-    if (bigger && bigger > own) {
-      fix += ` If that much is what you want, use a ${bigger} A fuse. If not, put more resistance in the way.`;
-      actions.push(c.change(`Change ${c.name} to ${bigger} A`, [{ part: c.id, props: { amps: bigger } }]));
-    } else fix += ' Put more resistance in the way, then replace the fuse.';
-  }
-  return {
+  const { path, shorts } = culprits(c);
+  const blew = (why: string, fix: string, actions: FixAction[] = []): Explanation => ({
     severity: 'warning',
     title: `${c.name} blew`,
-    detail: `${A(amps)} flowed through a ${own} A fuse until its wire melted. That is its job: it broke the circuit before anything else got hurt.`,
+    detail: `${A(amps)} flowed through a ${own} A fuse until its wire melted. That is its job${why}`,
     fix,
     ...(actions.length ? { actions } : {}),
+  });
+  const saved = ': it broke the circuit before anything else got hurt.';
+  if (!path.length)
+    return blew(
+      `${saved} Nothing but wire was in the way of the current: that is a short circuit.`,
+      'Find the shortcut, put a part in the way, then replace the fuse.',
+    );
+
+  // Everything in order again, and a fuse of any size: who can't take what would flow then?
+  const mended = mending(shorts);
+  const trial = (props: Props, changes: Change[] = [], cold = false) =>
+    c.scene.try([...mended, ...changes, { part: c.id, props }], cold);
+  // (Not who would break with the power cut off here as well, nor another fuse.)
+  const spare = new Set(
+    c.scene.netlist.parts.filter((p) => p.type === 'fuse' && p !== c.part).map((p) => p.id),
+  );
+  const cut = trial(damageProps('fuse', 'burnt'));
+  for (let h = cut.harm(spare); h; h = cut.harm(spare)) spare.add(h.part);
+  const solid = trial({ amps: NEVER });
+  const hurt = solid.harm(spare);
+  /** Whether a fuse of that size holds with some more changes made: now, and when it is switched on. */
+  const holds = (size: number, changes: Change[] = []): boolean =>
+    [false, true].every((cold) => {
+      const t = trial({ amps: size }, changes, cold);
+      return !t.harm(spare) && Math.abs(t.amps(c.id, 'a')) <= size;
+    });
+  const sizes = FUSES.map((q) => q.amps).filter((q) => q >= own);
+  /** Replace what broke, and the fuse (by a bigger one, if it takes that). */
+  const replace = (done: PartChange[], size = own): Rest => {
+    const others = shorts.filter((p) => !done.some((q) => q.part === p.id));
+    const bigger = size > own;
+    const same = [...others, ...(bigger ? [] : [c.part])];
+    const steps = (fit: string) =>
+      [...(same.length ? [`replace ${names(same)}`] : []), ...(bigger ? [fit] : [])].join(' and ');
+    return {
+      changes: [
+        ...others.map((p) => ({ part: p.id })),
+        { part: c.id, ...(bigger ? { props: { amps: size } } : {}) },
+      ],
+      label: steps(`change ${c.name} to ${size} A`),
+      words: steps(`use a ${size} A fuse: more than ${own} A goes through it even then`),
+    };
   };
+  const next =
+    hurt &&
+    sequel(hurt, (done) => replace(done, done.length ? sizes.find((q) => holds(q, trying(c, done))) : own));
+  if (next) {
+    const again = shorts.some((p) => p.id === hurt.part);
+    return blew(
+      shorts.length
+        ? `. ${melted(shorts)}, and ${again ? sameWay(shorts) : `after that ${next.who} would be next`}. ${next.detail}`
+        : `: a bigger one would only let ${next.who} break. ${next.detail}`,
+      next.fix,
+      next.actions,
+    );
+  }
+
+  // They all can, so it is a matter of size (or, if something broken let through too much, not even that).
+  const size = sizes.find((q) => (q > own || shorts.length) && holds(q));
+  if (shorts.length) {
+    const { label, changes } = replace([], size);
+    return blew(
+      `. ${melted(shorts)}.`,
+      size === own
+        ? `Replace ${names(shorts)} first, then the fuse.`
+        : size
+          ? `Replace ${names(shorts)}, and use a ${size} A fuse: more than ${own} A goes through it even then.`
+          : `Replace ${names(shorts)} and put more resistance in the way, then replace the fuse.`,
+      size ? [{ kind: 'change', label: label[0]!.toUpperCase() + label.slice(1), changes }] : [],
+    );
+  }
+  const through = `${saved} The current went through ${list(path.map(named))}.`;
+  return size
+    ? blew(
+        through,
+        `If that much is what you want, use a ${size} A fuse. If not, put more resistance in the way.`,
+        [c.change(`Change ${c.name} to ${size} A`, [{ part: c.id, props: { amps: size } }])],
+      )
+    : blew(through, 'Put more resistance in the way, then replace the fuse.');
 };
 
 const overloaded: Explain = (c) => {
   // A plain short across the battery has its own, clearer message (see ../netlist).
   if (c.part.legs[0]!.net === c.part.legs[1]!.net) return null;
-  const { path, broken } = culprits(c);
+  const { path, shorts } = culprits(c);
   const minutes = f(c, 'minutes');
   const last =
     minutes < 90 ? `${Math.max(1, Math.round(minutes))} minutes` : `${Math.round(minutes / 60)} hours`;
+  const many = path.length > 1;
+  // A new one is no use if it would go the same way.
+  const others = new Set(c.scene.netlist.parts.filter((p) => !shorts.includes(p)).map((p) => p.id));
+  const again = shorts.length ? c.scene.try(mending(shorts)).harm(others) : null;
+  const next =
+    again &&
+    sequel(again, (done) => {
+      const rest = shorts.filter((p) => !done.some((q) => q.part === p.id));
+      const label = `replace ${names(rest)}`;
+      return { changes: rest.map((p) => ({ part: p.id })), label, words: label };
+    });
+  const why = !path.length
+    ? 'Nothing but wire is in the way of the current: that is a short circuit.'
+    : !shorts.length
+      ? `Most of it goes through ${list(path.map(named))}, which hardly ${many ? 'hold' : 'holds'} it back.`
+      : `${melted(shorts)}${next ? `, and ${sameWay(shorts)}. ${next.detail}` : '.'}`;
+  const replace: FixAction = {
+    kind: 'change',
+    label: `Replace ${names(shorts)}`,
+    changes: shorts.map((p) => ({ part: p.id })),
+  };
   return {
     title: `${c.name} is overloaded`,
     detail:
       `${A(f(c, 'amps'))} is rushing out of it. A battery resists current a little itself (${ohm(Number(f(c, 'ohms').toPrecision(2)))} here), ` +
-      `so more than half of its ${V(f(c, 'emf'))} is lost inside it as heat, and it will be flat in ${last}.`,
-    fix: broken
-      ? `${broken.label} is broken inside and lets the current straight through: replace it.`
-      : path.length
-        ? `Most of it goes through ${list(path.map(named))}, which hardly ${path.length > 1 ? 'hold' : 'holds'} it back. Put more resistance in the way.`
-        : 'Nothing but wire is in the way of the current: that is a short circuit. Find the shortcut and put a part in the way.',
-    ...(broken
-      ? { actions: [{ kind: 'change', label: `Replace ${broken.label}`, changes: [{ part: broken.id }] }] }
-      : {}),
+      `so more than half of its ${V(f(c, 'emf'))} is lost inside it as heat, and it will be flat in ${last}. ${why}`,
+    ...(!path.length
+      ? { fix: 'Find the shortcut and put a part in the way.' }
+      : !shorts.length
+        ? { fix: 'Put more resistance in the way.' }
+        : next
+          ? { fix: next.fix, actions: next.actions }
+          : { fix: `Replace ${names(shorts)}.`, actions: [replace] }),
   };
 };
 
@@ -908,7 +1139,7 @@ export function explain(c: Case, code: string): Diagnostic | null {
   const how = BY_CODE[code] ?? HEAT[c.part.type];
   let e: Explanation | null;
   try {
-    e = how ? how(c) : null;
+    e = how ? how(c, code) : null;
   } catch {
     e = null;
   }

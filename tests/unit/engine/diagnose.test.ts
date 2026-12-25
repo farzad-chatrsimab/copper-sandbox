@@ -13,8 +13,11 @@ import { series, simulate } from './helpers';
 type Link = [string, Props, string, string];
 const R = (ohms: number, watts = 0.25): Link => ['resistor', { ohms, watts }, 'a', 'b'];
 const LED = (color = 'red'): Link => ['led', { color }, 'a', 'k'];
+const FUSE = (amps: number): Link => ['fuse', { amps }, 'a', 'b'];
+const MOTOR = (load = 0): Link => ['motor', { load }, 'a', 'b'];
 const NINE = { kind: '9v' };
 const AA2 = { kind: 'aa2' };
+const AA4 = { kind: 'aa4' };
 
 /** Run until something breaks (or time is up); every problem found, breakages first. */
 function problems(sim: Simulator, seconds = 40): Diagnostic[] {
@@ -26,6 +29,27 @@ function problems(sim: Simulator, seconds = 40): Diagnostic[] {
     monitor.look(sim);
   }
   return [...broke, ...monitor.list];
+}
+
+/** Everything that breaks in some time, in order. */
+function breakages(sim: Simulator, seconds: number): Diagnostic[] {
+  const broke: Diagnostic[] = [];
+  while (sim.t < seconds) {
+    sim.run(0.05);
+    for (const e of sim.takeEvents()) if (e.kind === 'damage') broke.push(explainDamage(sim, e));
+  }
+  return broke;
+}
+
+/** Parts by name, joined up by a list of wires: "B.+ R.a, R.b B.-". */
+function wired(parts: Record<string, [string, Props]>, wires: string): CircuitBuilder {
+  const b = new CircuitBuilder();
+  Object.entries(parts).forEach(([id, [type, props]], i) => b.part(type, 20 * i, 0, props, { id }));
+  for (const w of wires.split(', ')) {
+    const [from, to] = w.split(' ').map((s) => s.split('.')) as [[string, string], [string, string]];
+    b.connect(...from, ...to);
+  }
+  return b;
 }
 
 /** The circuit as the bench has it after a run: what broke is marked. */
@@ -253,12 +277,30 @@ describe('fixes worked out from the circuit', () => {
       buttons: ['Get a 47 Ω, 2 W resistor'],
     },
     {
+      // One ohm would do for the coil, but not for the one ohm.
+      name: 'a small coil on 6 V',
+      battery: AA4,
+      chain: [['inductor', { henries: 1e-6 }, 'a', 'b']],
+      title: 'L1 burned out',
+      says: ['9 A went through it'],
+      buttons: ['Get a 22 Ω, 2 W resistor'],
+    },
+    {
       name: 'a 2.5 V bulb on 6 V',
-      battery: { kind: 'aa4' },
+      battery: AA4,
       chain: [['bulb', { kind: '2.5v' }, 'a', 'b']],
       title: 'LP1 burned out',
       says: ['it is a 2.5 V bulb', 'Use a 6 V bulb'],
       buttons: ['Change LP1 to 6 V', 'Get a 12 Ω, 2 W resistor'],
+    },
+    {
+      // At rest the motor takes next to nothing, and the bulb gets it all. Later it doesn't.
+      name: 'a bulb in front of a motor that has to start',
+      battery: NINE,
+      chain: [['bulb', { kind: '2.5v' }, 'a', 'b'], MOTOR()],
+      title: 'LP1 burned out',
+      says: ['It got 6.3 V', 'Use a 12 V bulb'],
+      buttons: ['Change LP1 to 12 V', 'Get an 18 Ω, 2 W resistor'],
     },
     {
       // 9 V ÷ 48.7 Ω = 185 mA: the next fuse up from 0.1 A that carries that is 0.25 A.
@@ -268,6 +310,50 @@ describe('fixes worked out from the circuit', () => {
       title: 'F1 blew',
       says: ['That is its job', 'R1 (47 Ω)', 'use a 0.25 A fuse'],
       buttons: ['Change F1 to 0.25 A'],
+    },
+    {
+      // It only has to turn, but getting it going takes 1.6 A.
+      name: 'a fuse that is too small for a motor to start',
+      battery: NINE,
+      chain: [FUSE(0.1), MOTOR()],
+      title: 'F1 blew',
+      says: ['1.6 A flowed through a 0.1 A fuse', 'The current went through M1'],
+      buttons: ['Change F1 to 1 A'],
+    },
+    {
+      // The motor is already turning when the fuse blows. A 0.5 A one would carry it from
+      // there, and blow the next time it has to start.
+      name: 'a fuse that has to survive the next start as well',
+      battery: NINE,
+      chain: [FUSE(0.25), MOTOR(), R(2, 2)],
+      title: 'F1 blew',
+      says: ['If that much is what you want, use a 1 A fuse'],
+      buttons: ['Change F1 to 1 A'],
+    },
+    {
+      name: 'a fuse that saves an LED',
+      battery: NINE,
+      chain: [FUSE(0.1), LED()],
+      title: 'F1 blew',
+      says: ['a bigger one would only let LED1 break', '7.1 V ÷ 20 mA = 355 Ω', 'Then replace F1.'],
+      buttons: ['Get a 390 Ω resistor'],
+    },
+    {
+      name: 'a fuse that saves an LED with too small a resistor',
+      battery: NINE,
+      chain: [FUSE(0.1), LED(), R(10)],
+      title: 'F1 blew',
+      says: ['See to LED1 first. Change R1 to 390 Ω', 'Then replace F1.'],
+      buttons: ['Change R1 to 390 Ω and replace F1'],
+    },
+    {
+      // Even with less to do the motor needs more than that fuse allows.
+      name: 'a fuse that saves a motor, but is too small for it too',
+      battery: NINE,
+      chain: [FUSE(0.5), MOTOR(1)],
+      title: 'F1 blew',
+      says: ['would only let M1 break', 'Then use a 2 A fuse: more than 0.5 A goes through it even then'],
+      buttons: ["Ease M1's load to 50 % and change F1 to 2 A"],
     },
     {
       name: 'a battery that is nearly flat',
@@ -329,7 +415,84 @@ describe('explanations that name the culprit', () => {
   it('a fuse blown by a short circuit', () => {
     const [d] = problems(simulate(series(NINE, [['fuse', { amps: 0.5 }, 'a', 'b']]).b));
     expect(d).toMatchObject({ title: 'F1 blew', severity: 'warning' });
-    expect(d!.fix).toContain('Nothing but wire was in the way of the current: that is a short circuit');
+    expect(d!.detail).toContain('Nothing but wire was in the way of the current: that is a short circuit');
+    expect(d!.actions).toBeUndefined();
+  });
+
+  it('a fuse with more behind it than any fuse can carry', () => {
+    // Eight times 10 Ω side by side: 1.25 Ω, so 6 V ÷ 1.9 Ω = 3.2 A, and no resistor minds.
+    const eight = [...'abcdefgh'];
+    const b = wired(
+      {
+        B: ['battery', AA4],
+        F: ['fuse', { amps: 2 }],
+        ...Object.fromEntries(eight.map((r) => [r, ['resistor', { ohms: 10, watts: 2 }]] as const)),
+      },
+      ['B.+ F.a', ...eight.flatMap((r) => [`F.b ${r}.a`, `${r}.b B.-`])].join(', '),
+    );
+    const [d] = problems(simulate(b));
+    expect(d!.detail).toContain('3.2 A flowed through a 2 A fuse');
+    expect(d!.fix).toBe('Put more resistance in the way, then replace the fuse.');
+    expect(d!.actions).toBeUndefined();
+  });
+
+  it('a fuse that has nothing to do with the busiest part of the circuit', () => {
+    // R1 takes far more from the battery, but none of that goes through F1.
+    const b = wired(
+      {
+        B: ['battery', AA4],
+        R1: ['resistor', { ohms: 15, watts: 2 }],
+        F: ['fuse', { amps: 0.1 }],
+        R2: ['resistor', { ohms: 33, watts: 2 }],
+      },
+      'B.+ R1.a, R1.b B.-, B.+ F.a, F.b R2.a, R2.b B.-',
+    );
+    const [d] = problems(simulate(b));
+    expect(d!.detail).toContain('The current went through R2 (33 Ω).');
+  });
+
+  it('a fuse behind a timer that takes a while', () => {
+    // C1 charges through R1, and after some seconds Q1 switches 20 Ω on: 0.4 A. From
+    // power-on, three seconds of looking ahead would show nothing at all.
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        F: ['fuse', { amps: 0.1 }],
+        R1: ['resistor', { ohms: 100_000 }],
+        C: ['electrolytic', { farads: 470e-6 }],
+        R2: ['resistor', { ohms: 10, watts: 2 }],
+        R3: ['resistor', { ohms: 10, watts: 2 }],
+        Q: ['nmos', { model: 'IRLZ44N' }],
+      },
+      'B.+ F.a, F.b R2.a, R2.b R3.a, R3.b Q.D, Q.S B.-, B.+ R1.a, R1.b C.+, C.+ Q.G, C.- B.-',
+    );
+    const sim = simulate(b);
+    sim.run(5);
+    expect(sim.takeEvents().filter((e) => e.kind === 'damage')).toEqual([]);
+    const [d] = problems(sim, 60);
+    expect(d!.title).toBe('F1 blew');
+    expect(d!.actions!.map((a) => a.label)).toEqual(['Change F1 to 0.5 A']);
+  });
+
+  it('a fuse behind a button blows while it is held down', () => {
+    // From the moment it blew, and from the moment the power comes on, with the button down.
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        S: ['button', {}],
+        F: ['fuse', { amps: 0.25 }],
+        M: ['motor', { load: 0 }],
+        R: ['resistor', { ohms: 2, watts: 2 }],
+      },
+      'B.+ S.a1, S.b1 F.a, F.b M.a, M.b R.a, R.b B.-',
+    );
+    const sim = simulate(b);
+    sim.run(0.5);
+    expect(sim.takeEvents().filter((e) => e.kind === 'damage')).toEqual([]);
+    sim.input('S', 1);
+    const [d] = problems(sim, 1);
+    expect(d!.detail).toContain('The current went through M1 and R1 (2 Ω).');
+    expect(d!.actions!.map((a) => a.label)).toEqual(['Change F1 to 1 A']);
   });
 
   it('a fuse blown by a part that melted', () => {
@@ -338,10 +501,34 @@ describe('explanations that name the culprit', () => {
       ['diode', { dead: 'short' }, 'k', 'a'],
     ]);
     const [d] = problems(simulate(b));
-    expect(d!.fix).toContain('D1 is broken inside');
+    expect(d!.detail).toContain('D1 is broken inside and lets the current straight through.');
     expect(d!.actions).toEqual([
       { kind: 'change', label: 'Replace D1 and F1', changes: [{ part: ids[1] }, { part: ids[0] }] },
     ]);
+  });
+
+  it('a fuse blown by a part that melted, and would again', () => {
+    const { b } = series(NINE, [FUSE(2), ['diode', {}, 'a', 'k']]);
+    const [first, second] = breakages(simulate(b), 1);
+    expect(first!.title).toBe('D1 burned out');
+    expect(second!.title).toBe('F1 blew');
+    expect(second!.detail).toContain('D1 is broken inside');
+    expect(second!.detail).toContain('a new one would go the same way');
+    expect(second!.fix).toMatch(/^See to D1 first\. .*270 Ω.* Then replace D1 and F1\.$/);
+    // Just replacing them is no use, so that is not on offer.
+    expect(second!.actions!.map((a) => a.label)).toEqual(['Get a 270 Ω, ½ W resistor']);
+  });
+
+  it('a battery emptied by a part that melted, and would again', () => {
+    const { b } = series(NINE, [['diode', {}, 'a', 'k']]);
+    const sim = simulate(b);
+    expect(breakages(sim, 1)).toHaveLength(1);
+    const monitor = new Monitor();
+    monitor.look(sim);
+    const [d] = monitor.list;
+    expect(d!.title).toBe('B1 is overloaded');
+    expect(d!.detail).toContain('a new one would go the same way');
+    expect(d!.fix).toMatch(/^See to D1 first\..* Then replace D1\.$/);
   });
 
   it('a relay that sends spikes into a transistor', () => {
@@ -390,6 +577,198 @@ describe('explanations that name the culprit', () => {
         ],
       },
     ]);
+  });
+
+  it('a transistor with nothing to hold any current back', () => {
+    const Q: [string, Props] = ['npn', { model: '2N3904' }];
+    const [d] = problems(simulate(wired({ B: ['battery', NINE], Q }, 'B.+ Q.C, B.+ Q.B, Q.E B.-')));
+    expect(d!.title).toBe('Q1 burned out');
+    expect(d!.detail).toContain('Apart from Q1, there was only wire in the way of the current.');
+    // 8.3 V ÷ 10 mA for the base; some 9 V ÷ 140 mA (70 % of its 200 mA) for the collector.
+    expect(d!.fix).toContain('Put an 820 Ω resistor in front of its base');
+    expect(d!.fix).toContain('Put a 68 Ω, 2 W resistor at its collector as well');
+    const [rb, rc] = d!.actions!.map((a): [string, Props] => [
+      a.kind === 'place' ? a.type : '',
+      a.kind === 'place' ? a.props : {},
+    ]);
+    const cured = wired(
+      { B: ['battery', NINE], Q, RB: rb!, RC: rc! },
+      'B.+ RC.a, RC.b Q.C, B.+ RB.a, RB.b Q.B, Q.E B.-',
+    );
+    expect(problems(simulate(cured))).toEqual([]);
+  });
+
+  it('a transistor with nothing to switch', () => {
+    // (The first is half on, the others are just asked for far too much.)
+    for (const [type, props, ohms, where, extra] of [
+      ['npn', { model: '2N3904' }, 10_000, 'C', '47 Ω, 1 W'],
+      ['npn', { model: '2N3904' }, 1000, 'C', '68 Ω, 2 W'],
+      ['nmos', { model: '2N7000' }, 1000, 'D', '68 Ω, 2 W'],
+    ] as const) {
+      const [input, out] = where === 'C' ? ['B', 'E'] : ['G', 'S'];
+      const parts = { B: ['battery', NINE], Q: [type, props], R: ['resistor', { ohms }] } as Record<
+        string,
+        [string, Props]
+      >;
+      const rest = `B.+ R.a, R.b Q.${input}, Q.${out} B.-`;
+      const [d] = problems(simulate(wired(parts, `B.+ Q.${where}, ${rest}`)));
+      expect(d!.title).toBe('Q1 burned out');
+      expect(d!.detail).toContain('Apart from Q1, there was only wire');
+      expect(d!.fix).toContain(
+        `Put the part it has to switch at its ${where === 'C' ? 'collector' : 'drain'}, or at least a ${extra} resistor`,
+      );
+      const [get] = d!.actions!;
+      if (get?.kind !== 'place') throw new Error('nothing to place');
+      const cured = wired({ ...parts, L: [get.type, get.props] }, `B.+ L.a, L.b Q.${where}, ${rest}`);
+      expect(problems(simulate(cured)), extra).toEqual([]);
+    }
+  });
+
+  it('two transistors side by side, neither of them to blame for the other', () => {
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        Q1: ['npn', { model: '2N3904' }],
+        Q2: ['npn', { model: '2N3904' }],
+        R: ['resistor', { ohms: 1000 }],
+      },
+      'B.+ Q1.C, B.+ Q2.C, B.+ R.a, R.b Q1.B, R.b Q2.B, Q1.E B.-, Q2.E B.-',
+    );
+    const sim = simulate(b);
+    const broke = breakages(sim, 1);
+    expect(broke.map((d) => d.title)).toEqual(['Q1 burned out', 'Q2 burned out']);
+    for (const d of broke)
+      expect(d.detail).toContain(`Apart from ${d.title.slice(0, 2)}, there was only wire`);
+    // Both of them short out the battery now: replacing one is no use.
+    const monitor = new Monitor();
+    monitor.look(sim);
+    const [d] = monitor.list;
+    expect(d!.title).toBe('B1 is overloaded');
+    expect(d!.detail).toContain(
+      'Q1 and Q2 are broken inside and let the current straight through, and new ones would go the same way',
+    );
+    expect(d!.fix).toMatch(/Then replace Q1 and Q2\.$/);
+  });
+
+  it('a transistor whose resistors are both too small', () => {
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        Q: ['npn', { model: '2N3904' }],
+        RB: ['resistor', { ohms: 10, watts: 2 }],
+        RC: ['resistor', { ohms: 4.7, watts: 2 }],
+      },
+      'B.+ RC.a, RC.b Q.C, B.+ RB.a, RB.b Q.B, Q.E B.-',
+    );
+    const sim = simulate(b);
+    const monitor = new Monitor();
+    sim.run(0.2);
+    monitor.look(sim);
+    const d = monitor.list.find((p) => p.parts![0] === 'Q');
+    expect(d!.detail).toContain('into its base, where a few milliamps are plenty');
+    // One click for both.
+    expect(d!.actions).toEqual([
+      {
+        kind: 'change',
+        label: 'Change R1 to 820 Ω and R2 to 68 Ω',
+        changes: [
+          { part: 'RB', props: { ohms: 820, watts: 2 } },
+          { part: 'RC', props: { ohms: 68, watts: 2 } },
+        ],
+      },
+    ]);
+  });
+
+  it('a MOSFET the wrong way round', () => {
+    const led = {
+      B: ['battery', NINE],
+      Q: ['nmos', { model: '2N7000' }],
+      L: ['led', {}],
+      R: ['resistor', { ohms: 470 }],
+    } as Record<string, [string, Props]>;
+    const lit = (b: CircuitBuilder) => {
+      const sim = simulate(b);
+      const list = problems(sim, 1);
+      return { list, amps: sim.legCurrent('L', 'a') };
+    };
+    // Its gate is off, and the LED is on all the same.
+    const wrong = lit(wired(led, 'B.+ R.a, R.b L.a, L.k Q.S, Q.D B.-, Q.G B.-'));
+    expect(wrong.amps).toBeGreaterThan(0.01);
+    expect(wrong.list).toMatchObject([{ code: 'backwards', title: 'Q1 is in backwards', parts: ['Q'] }]);
+    expect(wrong.list[0]!.detail).toBe(
+      "Current comes in at its source and goes out at its drain. That way round a MOSFET is just a diode, whatever its gate does, so it can't switch anything off.",
+    );
+    expect(wrong.list[0]!.fix).toContain('The source of an N-channel MOSFET goes on the − side');
+    // The way the fix says.
+    const right = lit(wired(led, 'B.+ R.a, R.b L.a, L.k Q.D, Q.S B.-, Q.G B.-'));
+    expect(right).toMatchObject({ list: [] });
+    expect(right.amps).toBeLessThan(1e-6);
+  });
+
+  it('a MOSFET that burns because it is the wrong way round', () => {
+    const b = wired({ B: ['battery', NINE], Q: ['pmos', { model: 'BS250' }] }, 'B.+ Q.D, Q.S B.-, Q.G B.+');
+    const sim = simulate(b);
+    const monitor = new Monitor();
+    // One warning about it says it all, at any moment.
+    const said: string[] = [];
+    let d: Diagnostic | undefined;
+    while (!d && sim.t < 5) {
+      sim.run(0.02);
+      const e = sim.takeEvents().find((q) => q.kind === 'damage');
+      if (e?.kind === 'damage') d = explainDamage(sim, e);
+      monitor.look(sim);
+      const list = monitor.list.filter((q) => q.parts![0] === 'Q');
+      expect(list.length).toBeLessThanOrEqual(1);
+      said.push(...list.map((q) => q.title));
+    }
+    expect(new Set(said)).toEqual(new Set(['Q1 carries too much current']));
+    expect(said.length).toBeGreaterThan(10);
+    expect(d!.title).toBe('Q1 burned out');
+    expect(d!.detail).toContain(
+      'It was in backwards: the current came in at its drain and went out at its source.',
+    );
+    expect(d!.fix).toContain('The source of a P-channel MOSFET goes on the + side');
+  });
+
+  it('a MOSFET that guards against a battery put in the wrong way is right where it is', () => {
+    // Current does come in at its drain, but the gate is on: a well-known trick.
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        Q: ['pmos', { model: 'IRF9540' }],
+        L: ['led', {}],
+        R: ['resistor', { ohms: 470 }],
+      },
+      'B.+ Q.D, Q.S R.a, R.b L.a, L.k B.-, Q.G B.-',
+    );
+    expect(problems(simulate(b), 2)).toEqual([]);
+  });
+
+  it('an LED on a battery that something else drags down', () => {
+    // 2.2 Ω pulls the 9 V down to 5 V. That won't last, so the resistor is for all 9 V of it.
+    const b = wired(
+      { B: ['battery', NINE], L: ['led', {}], R: ['resistor', { ohms: 2.2, watts: 2 }] },
+      'B.+ L.a, L.k B.-, B.+ R.a, R.b B.-',
+    );
+    const [d] = problems(simulate(b));
+    expect(d!.title).toBe('LED1 burned out');
+    expect(d!.detail).toContain('621 mA rushed through it');
+    expect(d!.fix).toContain('7.1 V ÷ 20 mA = 355 Ω, and 390 Ω is the next size up');
+  });
+
+  it('a potentiometer whose resistor is at the wrong leg to help', () => {
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        P: ['pot', { ohms: 1000, turn: 0.02 }],
+        R: ['resistor', { ohms: 1000 }],
+      },
+      'B.+ P.a, P.w B.-, P.b R.a, R.b B.-',
+    );
+    const [d] = problems(simulate(b));
+    expect(d!.title).toBe('RV1 burned out');
+    expect(d!.fix).toContain('Put a 680 Ω resistor in series with its middle leg');
+    expect(d!.actions!.map((a) => a.label)).toEqual(['Get a 680 Ω resistor']);
   });
 
   it('two LEDs back to back are nobody’s mistake', () => {

@@ -3,7 +3,7 @@
  * see what would have happened. This is how fixes are worked out (and checked) instead of
  * guessed.
  */
-import { damageIn } from '../devices/device';
+import { damageIn, type Facts } from '../devices/device';
 import { Bulb } from '../devices/passive';
 import type { CompiledPart, Net, Netlist } from '../netlist';
 import { damageProps } from '../parts/damage';
@@ -18,15 +18,29 @@ export type Change =
   /** Put a resistor of this many ohms between one of its legs and whatever that leg was on. */
   | { part: string; leg: number; series: number };
 
-/** The id of the resistor a `series` change adds. */
+/** The id of the resistor a `series` change adds (the last one, when there are several). */
 export const EXTRA = 'what-if';
 
 /** Steps a trial may take when it lets time run. */
 const MAX_STEPS = 4000;
+/** How far a trial looks ahead for something that breaks (s). */
+const LOOK_AHEAD = 3;
+
+/** A part that comes to harm in a trial, and the circuit as it is just then. */
+export interface Harm {
+  sim: Simulator;
+  moment: Moment;
+  part: string;
+  /** What goes wrong, as the part itself would report it. */
+  code: string;
+  facts: Facts;
+}
 
 /** The circuit at one moment, with one part (the one in trouble) in working order. */
 export class Scene {
   readonly netlist: Netlist;
+  /** Buttons that are being held down. */
+  private readonly held: string[];
 
   constructor(
     sim: Simulator,
@@ -41,13 +55,15 @@ export class Scene {
       return { ...p, props: { ...props, ...damageProps(p.type, damage) } };
     });
     this.netlist = { ...sim.netlist, parts };
+    this.held = parts.filter((p) => sim.readouts(p.id).pressed).map((p) => p.id);
   }
 
   part(id: string): CompiledPart {
     return this.netlist.parts[this.netlist.partIndex.get(id)!]!;
   }
 
-  try(changes: Change[]): Trial {
+  /** Carry on from this moment with some changes made (`cold`: or switch it all off and on). */
+  try(changes: Change[], cold = false): Trial {
     const nl = this.netlist;
     const parts: CompiledPart[] = nl.parts.map((p) => ({ ...p, legs: p.legs.map((l) => ({ ...l })) }));
     const nets: Net[] = [...nl.nets];
@@ -90,16 +106,21 @@ export class Scene {
     }
     return new Trial(
       { ...nl, parts, nets, nodeCount, legCount, partIndex: new Map(parts.map((p) => [p.id, p.index])) },
-      this.moment,
+      cold ? null : this.moment,
+      this.held,
     );
   }
 }
 
 export class Trial {
   private readonly sim: Simulator;
+  private readonly start: number;
 
-  constructor(netlist: Netlist, moment: Moment) {
-    this.sim = new Simulator(netlist, { carry: moment });
+  constructor(netlist: Netlist, moment: Moment | null, held: string[]) {
+    this.sim = new Simulator(netlist, moment ? { carry: moment } : {});
+    this.start = this.sim.t;
+    // (A moment remembers for itself which buttons are held down.)
+    if (!moment) for (const id of held) this.sim.input(id, 1);
   }
 
   /** Change a part's properties and carry on from the same moment. */
@@ -134,6 +155,27 @@ export class Trial {
     return true;
   }
 
+  /**
+   * Let a few seconds pass and see which part breaks first, or is getting so hot that it will.
+   * Null when they all cope. Parts in `but` don't count; asked again, it carries on from there.
+   */
+  harm(but: ReadonlySet<string> = new Set()): Harm | null {
+    const { sim } = this;
+    for (let i = 0; sim.t < this.start + LOOK_AHEAD && i < MAX_STEPS; i++) {
+      sim.step();
+      for (const e of sim.takeEvents())
+        if (e.kind === 'damage' && !but.has(e.part))
+          return { sim, moment: e.moment ?? sim.moment(), part: e.part, code: e.code, facts: e.facts };
+    }
+    // Some take their time: a motor that is held still lasts for half a minute.
+    for (const { device, strain } of sim.strains()) {
+      if (strain.code !== 'overheating' || !strain.now || but.has(device.id)) continue;
+      if (strain.facts.settles! > device.thermal!.spec.fail)
+        return { sim, moment: sim.moment(), part: device.id, code: strain.code, facts: strain.facts };
+    }
+    return null;
+  }
+
   /** Current into a leg (A). */
   amps(part: string, leg: string): number {
     return this.sim.legCurrent(part, leg);
@@ -142,6 +184,12 @@ export class Trial {
   /** Voltage from one leg to another (V). */
   volts(part: string, from: string, to: string): number {
     return this.sim.legVoltage(part, from) - this.sim.legVoltage(part, to);
+  }
+
+  /** The share of a battery's volts that is lost inside it because of everything but one resistor. */
+  dragged(battery: string, but: string): number {
+    const { emf = 0, amps = 0, ohms = 0 } = this.sim.readouts(battery);
+    return emf ? ((Math.abs(amps) - Math.abs(this.amps(but, 'a'))) * ohms) / emf : 0;
   }
 
   /** Heat made in a part (W). */

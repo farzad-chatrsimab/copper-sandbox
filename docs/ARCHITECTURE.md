@@ -154,6 +154,10 @@ kick of a coil wears a transistor out, too many volts punch a hole in a MOSFET's
 filament or fuse wire melts. Each device decides that for itself and calls `fail()`, which
 reports what happened as a code with numbers (`led-burnt`, 1.2 A), never as words.
 
+An LED or a MOSFET in backwards does no harm at first, it just doesn't do its job. It is only
+called a mistake if it hasn't carried current the right way since it was wired up, and wiring
+it up differently starts that over.
+
 What is broken is a property of the part (`dead: 'burnt' | 'short' | 'popped' | 'gate'`, or
 `blown` for a fuse; see `parts/damage.ts`), so damage is saved, shared and drawn like anything
 else about it, and a melted diode really is a short circuit in the next solution. Replacing a
@@ -171,7 +175,15 @@ would help.
   and a `Trial` changes something (a resistor's value, a part turned round, an extra resistor)
   and solves again. `Case.resistor()` searches for the value that brings the trouble down to
   its limit, then takes the next standard size up that can stand its own heat, with knobs and
-  light sensors at their worst settings.
+  light sensors at their worst settings. If something else is dragging the battery down just
+  then, the value is worked out for all of its volts: that won't last.
+- **Fixes have to last**, so a trial can also let a few seconds go by and report the first part
+  that comes to harm (`Trial.harm`). When a fuse blows, everything that is broken is mended on
+  the copy and the fuse swapped for one that never blows. If a part would suffer for it, that
+  part is explained and cured first; if not, a bigger fuse may be the answer, provided it holds
+  from that moment on and also when the power comes on again, because a motor takes far more to
+  start. In the same way, when a part that melted shorts out the battery, the first thing to
+  know is whether a new one would melt too.
 - So the numbers in a fix belong to this circuit: they were measured in it or tried out on the
   copy. Remedies that need new wiring (a diode across a coil, a Zener at a gate) are the
   standard ones. A fix is a sentence, with the sum in it where there is one, and usually data
@@ -180,7 +192,8 @@ would help.
 - **`monitor.ts`** watches parts that are being pushed too hard. Devices report strains with a
   ratio (1 = right at the limit); a warning starts just above it and stops just below, so it
   doesn't flicker, waits for a blinking part to be on before it measures, and has to prove
-  itself again after an edit.
+  itself again after an edit. One trouble is one warning, even if it shows in two readings (too
+  much current, and the heat of it) or in every LED of a row.
 
 ### The runner
 

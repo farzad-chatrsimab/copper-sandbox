@@ -22,6 +22,8 @@ const DOUBT = PATIENCE + 5;
 interface Watch {
   /** How bad it was when it was last explained (0 = that has yet to be done). */
   level: number;
+  /** The reading at the last look. */
+  last: number;
   waited: number;
   /** Looks left to see the trouble again (0 = there is no doubt about it). */
   doubt: number;
@@ -31,9 +33,13 @@ interface Watch {
 export class Monitor {
   private readonly watches = new Map<string, Watch>();
 
-  /** The warnings right now, oldest first. */
+  /**
+   * The warnings right now, oldest first. Too much current and the heat that comes of it are
+   * two readings of one trouble: what goes by the same title is only listed once.
+   */
   get list(): Diagnostic[] {
-    return [...this.watches.values()].flatMap((w) => (w.diagnostic ? [w.diagnostic] : []));
+    const list = [...this.watches.values()].flatMap((w) => w.diagnostic ?? []);
+    return list.filter((d, i) => list.findIndex((q) => q.title === d.title) === i);
   }
 
   /**
@@ -48,7 +54,7 @@ export class Monitor {
       const w = this.watches.get(key);
       if (strain.ratio < (w && !w.doubt ? OFF : ON)) continue;
       seen.add(key);
-      const watch = w ?? { level: 0, waited: 0, doubt: 0, diagnostic: null };
+      const watch = w ?? { level: 0, last: 0, waited: 0, doubt: 0, diagnostic: null };
       if (!w) this.watches.set(key, watch);
       if (this.write(sim, device.id, strain, watch, final)) changed = true;
     }
@@ -66,6 +72,8 @@ export class Monitor {
 
   /** Explain a strain if it is new or has grown. True when that changed what it says. */
   private write(sim: Simulator, part: string, strain: Strain, w: Watch, final: boolean): boolean {
+    const fading = strain.ratio < w.last;
+    w.last = strain.ratio;
     const heat = strain.code === 'overheating';
     // Heat creeps up for a while; the watts behind it say where it is going.
     const level = heat ? strain.facts.watts! : strain.ratio;
@@ -73,13 +81,16 @@ export class Monitor {
     if (!strain.now) {
       // Hot, but with less heat going in: it is cooling down.
       if (heat) return false;
-      if (!final && w.waited++ < PATIENCE) return false;
+      // A flash that is over by now: the needle is only falling back.
+      if (!final && (fading || w.waited++ < PATIENCE)) return false;
     }
     w.level = level;
     w.waited = 0;
     w.doubt = 0;
     const before = w.diagnostic;
-    w.diagnostic = explain(new Case(sim, sim.moment(), part, strain.facts, false), strain.code);
+    const d = explain(new Case(sim, sim.moment(), part, strain.facts, false), strain.code);
+    // Several LEDs in a row suffer the same current: the first one speaks for all of them.
+    w.diagnostic = d?.parts?.[0] === part ? d : null;
     // It dates from when it started, however often it is rewritten.
     if (w.diagnostic) w.diagnostic.time = before?.time ?? sim.t;
     return JSON.stringify(w.diagnostic) !== JSON.stringify(before);

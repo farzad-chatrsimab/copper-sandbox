@@ -390,7 +390,11 @@ export abstract class Device {
     this.thermal?.load(data.slice(1, g0));
     this.gauges.forEach((g, i) => (g.value = data[g0 + i] ?? 0));
     this.load(data.slice(g0 + this.gauges.length));
+    if (!rewind) this.rewired();
   }
+
+  /** It may be connected differently now: forget what followed from how it was wired. */
+  protected rewired(): void {}
 
   /** This model's own readings. */
   protected readouts(_x: Float64Array): Readouts {

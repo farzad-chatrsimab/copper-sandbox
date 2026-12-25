@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CircuitBuilder } from '../../../src/engine/builder';
 import { cloneCircuit } from '../../../src/engine/circuit';
-import { Monitor } from '../../../src/engine/diagnose';
+import { Monitor, turnedRound } from '../../../src/engine/diagnose';
 import { SyncHost } from '../../../src/engine/session/host';
 import type { BenchEvent, RunnerEvent } from '../../../src/engine/session/protocol';
 import type { Diagnostic, Props } from '../../../src/engine/types';
@@ -57,6 +57,12 @@ function bench(b: CircuitBuilder) {
       for (const p of circuit.parts) p.props = { ...p.props, ...changes[p.id] };
       host.send({ type: 'circuit', circuit, version: ++version, seen });
     },
+    /** Turn a part round where it stands. */
+    turn: (id: string) => {
+      circuit = cloneCircuit(circuit);
+      circuit.parts = circuit.parts.map((p) => (p.id === id ? turnedRound(p) : p));
+      host.send({ type: 'circuit', circuit, version: ++version });
+    },
   };
 }
 
@@ -85,6 +91,57 @@ describe('Monitor', () => {
     expect(m.list).toMatchObject([{ code: 'led-overdriven', severity: 'warning', parts: [ids[0]] }]);
     // (9 − 0.1·1.7 − 1.9 − …) over 100 Ω: some 67 mA.
     expect(m.list[0]!.detail).toContain('67 mA');
+  });
+
+  it("isn't fooled by a wobble", () => {
+    // F1 shorts out the LED at first. When it blows, the coil makes the voltage swing, and for
+    // some billionths of a second current goes through the LED the right way.
+    const b = new CircuitBuilder();
+    b.part('battery', 0, 0, { kind: '9v' }, { id: 'B' });
+    b.part('inductor', 20, 0, { henries: 7.5e-6 }, { id: 'L' });
+    b.part('fuse', 40, 0, { amps: 0.1 }, { id: 'F' });
+    b.part('led', 60, 0, {}, { id: 'D' });
+    b.connect('B', '+', 'L', 'a').connect('L', 'b', 'F', 'a').connect('F', 'b', 'B', '-');
+    b.connect('L', 'b', 'D', 'k').connect('D', 'a', 'B', '-');
+    const sim = simulate(b);
+    let most = 0;
+    while (sim.t < 0.05) {
+      sim.step();
+      most = Math.max(most, sim.legCurrent('D', 'a'));
+    }
+    expect(sim.takeEvents()).toContainEqual(expect.objectContaining({ kind: 'damage', part: 'F' }));
+    expect(most).toBeGreaterThan(1e-3);
+    const m = new Monitor();
+    for (let i = 0; i < 10; i++) {
+      sim.run(0.1);
+      m.look(sim);
+    }
+    expect(m.list.map((d) => d.title)).toEqual(['LED1 is in backwards']);
+  });
+
+  it('has no warning for a flash that is over before it looks', () => {
+    // Charging the capacitor takes some 300 mA, but only for a few hundredths of a second.
+    const { b } = series({ kind: '9v' }, [LED, R(22), ['electrolytic', { farads: 1e-3 }, '+', '-']]);
+    const sim = simulate(b);
+    const m = new Monitor();
+    sim.run(0.2);
+    // The needle is still way up, and takes its time to come down…
+    expect(sim.strains().find((s) => s.strain.code === 'led-overdriven')!.strain.ratio).toBeGreaterThan(1.5);
+    for (let i = 0; i < 100; i++) {
+      sim.run(0.02);
+      // …but there is nothing left to warn about.
+      m.look(sim);
+      expect(m.list).toEqual([]);
+    }
+  });
+
+  it('has one warning for LEDs in a row', () => {
+    const { b, ids } = series({ kind: '9v' }, [LED, LED, LED]);
+    const sim = simulate(b);
+    const m = new Monitor();
+    sim.run(0.02);
+    m.look(sim);
+    expect(m.list).toMatchObject([{ title: 'LED1, LED2 and LED3 are getting too much current', parts: ids }]);
   });
 
   it("doesn't flicker with a blinking LED", () => {
@@ -177,6 +234,19 @@ describe('Runner and breaking things', () => {
     t.edit({ r2: { ohms: 390 } });
     expect(who()).toEqual([]);
     expect(t.last().status.running).toBe(false);
+  });
+
+  it('notices when a part that worked is turned the wrong way round', () => {
+    const { b, ids } = series({ kind: '9v' }, [LED, R(470)]);
+    const t = bench(b);
+    t.run(1);
+    expect(t.codes()).toEqual([]);
+    t.turn(ids[0]!);
+    t.run(1);
+    expect(t.problems().map((d) => d.title)).toEqual(['LED1 is in backwards']);
+    t.turn(ids[0]!);
+    t.run(1);
+    expect(t.codes()).toEqual([]);
   });
 
   it('un-breaks a part when time is wound back, and breaks it again on the way forward', () => {

@@ -270,7 +270,7 @@ export class Fuse extends Device {
 
   protected override apply(props: Props): boolean {
     this.rating = numProp(props, 'amps', 0.5);
-    this.r = FUSES.find((f) => f.amps === this.rating)?.ohms ?? 0.3;
+    this.r = (FUSES.findLast((f) => f.amps <= this.rating) ?? FUSES[0]!).ohms;
     return true;
   }
 
