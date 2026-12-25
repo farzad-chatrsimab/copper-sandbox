@@ -24,7 +24,8 @@ import {
 } from './live';
 import type { Scene } from './scene';
 import { drawSmoke, type Smoke } from './smoke';
-import { AP, blockColor, lighter, partSprite, type Sprite } from './sprites';
+import { AP, drawSprite, lighter } from './painter';
+import { blockColor, partSprite } from './sprites';
 
 const { VOID, INK, SLATE, STEEL, FOG, BONE, MAT, GRID, LIME, AMBER, COPPER, BRICK } = SLOT;
 
@@ -219,24 +220,6 @@ function drawMat(ctx: CanvasRenderingContext2D, cam: Camera, width: number, heig
 }
 
 // ------------------------------------------------------------------ parts
-
-export function drawSprite(
-  ctx: CanvasRenderingContext2D,
-  cam: Camera,
-  sprite: Sprite,
-  x: number,
-  y: number,
-  rot: number,
-): void {
-  const k = cam.zoom / AP;
-  const s = cam.toScreen(x, y);
-  ctx.save();
-  ctx.translate(Math.round(s.x), Math.round(s.y));
-  if (rot) ctx.rotate((rot * Math.PI) / 2);
-  ctx.imageSmoothingEnabled = k < 1;
-  ctx.drawImage(sprite.canvas, -sprite.ox * k, -sprite.oy * k, sprite.w * k, sprite.h * k);
-  ctx.restore();
-}
 
 function drawPart(ctx: CanvasRenderingContext2D, cam: Camera, part: PartInstance, angle = 0): void {
   const sprite = partSprite(part);

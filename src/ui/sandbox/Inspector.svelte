@@ -4,6 +4,7 @@
   import {
     bandName,
     formatSI,
+    legName,
     PART_DEFS,
     pointKey,
     resistorBands,
@@ -24,16 +25,21 @@
   import { doc } from '../state/doc.svelte';
   import { problems } from '../state/problems.svelte';
   import LiveReadings from './LiveReadings.svelte';
+  import MeterPanel from './MeterPanel.svelte';
   import NumberField from './NumberField.svelte';
   import ProblemCard from './ProblemCard.svelte';
+  import ScopePanel from './ScopePanel.svelte';
   import { partPreview } from './preview';
 
   interface Props {
     controller: BenchController;
     /** Bumped to move keyboard focus into the inspector (double-click, Enter). */
     focusToken: number;
+    /** The oscilloscope shown big below the bench, if any. */
+    bigScope: string | null;
+    onbigscope: (id: string | null) => void;
   }
-  let { controller: ctl, focusToken }: Props = $props();
+  let { controller: ctl, focusToken, bigScope, onbigscope }: Props = $props();
 
   let root: HTMLElement;
 
@@ -91,6 +97,14 @@
     next.props[spec.key] = value;
     changePart(next, `Change ${spec.label.toLowerCase()}`, `prop:${part.id}:${spec.key}`);
     sfx.play('tick');
+  }
+
+  /** Several settings at once, from the panel of an instrument. */
+  function setProps(props: PartInstance['props'], what: string): void {
+    if (!part) return;
+    const next = clonePart(part);
+    Object.assign(next.props, props);
+    changePart(next, what, `prop:${part.id}:${Object.keys(props).join()}`);
   }
 
   function setLabel(text: string): void {
@@ -172,12 +186,12 @@
         for (const l of nl.nets[netIndex]?.legs ?? []) {
           const other = nl.parts[l.part];
           if (!other || (other.id === part.id && l.leg === i)) continue;
-          others.push(
-            `${other.label} ${other.legs[l.leg]?.label.split(' (')[0]?.toLowerCase() ?? ''}`.trim(),
-          );
+          others.push(`${other.label} ${legName(other.legs[l.leg]?.label ?? '')}`.trim());
         }
       }
-      return { name: leg.label, where, others, loose: !hole && where === 'not plugged in' };
+      // (A leg that may be left out is nothing to worry about.)
+      const loose = where === 'not plugged in' && !leg.optional;
+      return { name: leg.label, where, others, loose };
     });
   });
 
@@ -203,7 +217,14 @@
 
   const NOTE_COLORS = [SLOT.AMBER, SLOT.LIME, SLOT.PATINA, SLOT.SKY, SLOT.COPPER, SLOT.BONE];
 
-  const visibleProps = $derived(def ? def.props.filter((p) => !p.hidden) : []);
+  /** Settings that an instrument's own panel has knobs for. */
+  const ON_PANEL: Record<string, readonly string[]> = {
+    meter: ['dial'],
+    scope: ['time', 'volts1', 'volts2', 'zero1', 'zero2'],
+  };
+  const visibleProps = $derived(
+    def ? def.props.filter((p) => !p.hidden && !ON_PANEL[def.type]?.includes(p.key)) : [],
+  );
 </script>
 
 <aside class="inspector scroll" aria-label="Inspector" bind:this={root}>
@@ -235,6 +256,18 @@
       </section>
     {/if}
 
+    {#if part.type === 'meter'}
+      <MeterPanel {part} onset={setProps} />
+    {:else if part.type === 'scope'}
+      {@const big = bigScope === part.id}
+      {#if big}
+        <button class="btn btn-sm" onclick={() => onbigscope(null)}>
+          <Icon name="close" size={16} /> Put the big screen away
+        </button>
+      {:else}
+        <ScopePanel {part} onset={setProps} onbig={() => onbigscope(part.id)} />
+      {/if}
+    {/if}
     <LiveReadings {part} />
 
     {#if bands}

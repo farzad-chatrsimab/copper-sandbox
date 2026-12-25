@@ -10,6 +10,8 @@ import { sfx } from '../../audio/sfx';
 import {
   bodyOf,
   damageOf,
+  formatSI,
+  legName,
   legsOf,
   PART_DEFS,
   pointKey,
@@ -24,8 +26,9 @@ import {
   type Rot,
   type WireInstance,
 } from '../../engine';
-import { SUPPLY } from '../../engine/parts/models';
+import { DIALS, GENERATOR, SCOPE, SUPPLY } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
+import { SIGNAL } from '../../styles/tokens';
 import { partTitle } from '../describe';
 import {
   AddItems,
@@ -64,13 +67,12 @@ import {
   turnAbout,
   type MoveSet,
 } from './edits';
+import { dialAt, generatorKnobAt, scopeKnobAt } from './instruments';
 import { emptyOverlay, minimapFrame, minimapNeeded, minimapRect, type Overlay, type Tone } from './render';
 import { describePoint, type Pick, type Scene } from './scene';
 import { wireColorName } from './sprites';
 
 const DRAG_THRESHOLD = 4;
-
-const partType = (scene: Scene, id: string) => scene.byId.get(id)?.part.type ?? '';
 
 export interface ControllerHooks {
   /** Double-click on a part: show its settings. */
@@ -105,6 +107,19 @@ type PressMode = { kind: 'press'; screen: XY; world: XY; pick: Pick; shift: bool
 /** Parts you can work by hand while the circuit runs. */
 const HANDS_ON = new Set(['button', 'pot', 'switch', 'slide', 'tilt', 'reed']);
 
+/** Instruments with a display that says it all. */
+const SHOWS = new Set(['meter', 'scope']);
+
+/** Colours of the leads that come with an instrument. */
+const LEADS: Record<string, number> = {
+  'meter.v': SLOT.BRICK,
+  'meter.a': SLOT.BRICK,
+  'meter.com': SLOT.INK,
+  'scope.1': SIGNAL.ch1,
+  'scope.2': SIGNAL.ch2,
+  'scope.gnd': SLOT.INK,
+};
+
 /** What the pointer can do to a part while the circuit runs. */
 const HANDS_ON_HINT: Record<string, string> = {
   button: 'Press and hold it. (Shift-drag to move it.)',
@@ -119,7 +134,35 @@ const HANDS_ON_HINT: Record<string, string> = {
   phototransistor: 'Scroll over it to shine more or less light on it.',
   tmp36: 'Scroll over it to warm it up or cool it down.',
   ntc: 'Scroll over it to warm it up or cool it down.',
+  meter: 'Click its dial, or scroll, to choose what it measures.',
+  scope: 'Scroll over it for more or less time per square, or over a knob. Its Auto button finds the signal.',
+  generator: 'Scroll over it to make it faster or slower; its small knob sets how high the wave is.',
 };
+
+/** The knob, button or dial setting of an instrument at a point on the bench. */
+function knobAt(part: PartInstance | undefined, w: XY): string | null {
+  switch (part?.type) {
+    case 'meter':
+      return dialAt(part, w.x, w.y);
+    case 'scope':
+      return scopeKnobAt(part, w.x, w.y);
+    case 'generator':
+      return generatorKnobAt(part, w.x, w.y);
+    default:
+      return null;
+  }
+}
+
+/** The next step up or down in a row of settings. */
+const stepped = (steps: readonly number[], now: number, by: number): number =>
+  steps[Math.min(steps.length - 1, Math.max(0, steps.indexOf(now) + by))]!;
+
+/** Up or down to the next of 1, 2, 5, 10, 20, 50, … */
+function round125(x: number, up: boolean): number {
+  const steps = [0.5, 1, 2, 5, 10, 20].map((s) => s * 10 ** Math.floor(Math.log10(x)));
+  const next = up ? steps.find((s) => s > x * 1.001) : steps.findLast((s) => s < x * 0.999);
+  return Number((next ?? x).toPrecision(2));
+}
 
 interface PointerInfo {
   x: number;
@@ -144,7 +187,7 @@ export class BenchController {
 
   cursor = $state('default');
   /** Tooltip for the thing under the pointer. */
-  tip = $state<{ x: number; y: number; text: string } | null>(null);
+  tip = $state.raw<{ x: number; y: number; text: string; pick: Pick } | null>(null);
   /** One line about what the pointer is over or what is going on. */
   status = $state('');
   /** A part from the drawer is following the pointer. */
@@ -271,7 +314,10 @@ export class BenchController {
   /** Start working a part by hand; false when it is not that kind of part. */
   private handsOn(id: string, p: XY, press: PressMode): boolean {
     const part = this.scene.byId.get(id)?.part;
-    if (!part || !HANDS_ON.has(part.type) || part.props.dead) return false;
+    if (!part || part.props.dead) return false;
+    const knob = knobAt(part, press.world);
+    // (The knobs of an oscilloscope only turn: by scrolling.)
+    if (knob ? part.type === 'scope' && knob !== 'auto' : !HANDS_ON.has(part.type)) return false;
     switch (part.type) {
       case 'button':
         sim.press(id, true);
@@ -288,12 +334,24 @@ export class BenchController {
     }
   }
 
-  /** Flip a switch or slide switch while running. */
-  private flip(id: string): void {
+  /** Flip a switch, or work an instrument, where it was clicked while running. */
+  private flip(id: string, w: XY): void {
     const part = this.scene.byId.get(id)?.part;
     if (!part) return;
     const label = this.scene.labels.get(id) ?? 'the switch';
-    if (part.type === 'switch') {
+    const knob = knobAt(part, w);
+    if (part.type === 'meter') {
+      this.turnDial(part, label, knob!);
+    } else if (part.type === 'scope') {
+      const props = sim.autoset(id);
+      if (props) sim.setLive(id, props);
+      this.status = props
+        ? `${label} is set up for what comes in.`
+        : `Nothing comes in at ${label}: clip channel 1 and its ground clip onto the circuit.`;
+    } else if (part.type === 'generator') {
+      sim.setLive(id, { wave: knob! });
+      this.status = `${label} makes a ${knob} wave.`;
+    } else if (part.type === 'switch') {
       const on = !part.props.on;
       sim.setLive(id, { on });
       this.status = `${label} is ${on ? 'on' : 'off'}.`;
@@ -311,6 +369,12 @@ export class BenchController {
       this.status = `${label}: slider to the ${right ? 'right' : 'left'}.`;
     }
     sfx.play('click');
+  }
+
+  private turnDial(part: PartInstance, label: string, dial: string): void {
+    if (dial === part.props.dial) return;
+    sim.setLive(part.id, { dial });
+    this.status = `${label}: ${DIALS.find((d) => d.key === dial)?.name ?? dial}.`;
   }
 
   /** Turn a knob, shine more light, warm up a thermistor (mouse wheel over it while running). */
@@ -336,6 +400,41 @@ export class BenchController {
         const volts = Math.min(SUPPLY.volts, Math.max(0, Number(part.props.volts ?? 5) + (up ? 0.5 : -0.5)));
         sim.setLive(part.id, { volts });
         this.status = `${label} is set to ${volts} V.`;
+        return true;
+      }
+      case 'meter': {
+        const now = DIALS.findIndex((d) => d.key === part.props.dial);
+        const next = DIALS[Math.min(DIALS.length - 1, Math.max(0, now + (up ? 1 : -1)))]!.key;
+        if (next !== part.props.dial) sfx.play('tick');
+        this.turnDial(part, label, next);
+        return true;
+      }
+      case 'scope': {
+        // Up brings the signal closer: fewer seconds or volts in a square.
+        const by = up ? -1 : 1;
+        const knob = scopeKnobAt(part, w.x, w.y);
+        if (knob === 'volts1' || knob === 'volts2') {
+          const volts = stepped(SCOPE.volts, Number(part.props[knob] ?? 2), by);
+          sim.setLive(part.id, { [knob]: volts });
+          this.status = `${label}, channel ${knob.at(-1)}: ${formatSI(volts, 'V')} a square.`;
+        } else {
+          const time = stepped(SCOPE.times, Number(part.props.time ?? 0.1), by);
+          sim.setLive(part.id, { time });
+          this.status = `${label}: ${formatSI(time, 's')} a square.`;
+        }
+        return true;
+      }
+      case 'generator': {
+        if (generatorKnobAt(part, w.x, w.y) === 'vpp') {
+          const vpp = Math.min(GENERATOR.vpp, Math.max(0, Number(part.props.vpp ?? 6) + (up ? 0.5 : -0.5)));
+          sim.setLive(part.id, { vpp });
+          this.status = `${label}: ${vpp} V from bottom to top.`;
+        } else {
+          const next = round125(Number(part.props.hz ?? 1), up);
+          const hz = Math.min(GENERATOR.hzMax, Math.max(GENERATOR.hzMin, next));
+          sim.setLive(part.id, { hz });
+          this.status = `${label}: ${formatSI(hz, 'Hz')}.`;
+        }
         return true;
       }
       case 'solar':
@@ -496,7 +595,7 @@ export class BenchController {
         return;
       case 'flip':
         this.mode = { kind: 'idle' };
-        this.flip(m.part);
+        this.flip(m.part, m.press.world);
         return;
     }
   }
@@ -649,8 +748,13 @@ export class BenchController {
       this.hideTip();
       const text = this.describe(pick);
       this.status = text;
-      if (text && pick.kind !== 'none')
-        this.tipTimer = setTimeout(() => (this.tip = { x: p.x, y: p.y, text }), 500);
+      // (An instrument at work has a display of its own, which this would only cover up.)
+      const busy = pick.kind === 'part' && sim.powered && SHOWS.has(this.partType(pick.part));
+      if (text && !busy)
+        this.tipTimer = setTimeout(
+          () => (this.tip = { x: p.x, y: p.y, text, pick }),
+          sim.powered ? 250 : 500,
+        );
     }
     this.cursor = this.space
       ? 'grab'
@@ -660,13 +764,26 @@ export class BenchController {
           ? 'pointer'
           : pick.kind === 'note' && pick.resize
             ? 'nwse-resize'
-            : pick.kind === 'part' && sim.powered && HANDS_ON.has(partType(this.scene, pick.part))
-              ? pick.kind === 'part' && partType(this.scene, pick.part) === 'pot'
+            : pick.kind === 'part' && sim.powered && this.workable(pick.part, w)
+              ? this.workable(pick.part, w) === 'turn'
                 ? 'ns-resize'
                 : 'pointer'
               : pick.kind === 'part' || pick.kind === 'board' || pick.kind === 'note'
                 ? 'move'
                 : 'default';
+  }
+
+  /** Whether a part can be worked by hand here while it runs: by clicking, or by turning. */
+  private workable(id: string, w: XY): 'click' | 'turn' | null {
+    const part = this.scene.byId.get(id)?.part;
+    const knob = knobAt(part, w);
+    if (knob) return ['time', 'volts1', 'volts2', 'vpp'].includes(knob) ? 'turn' : 'click';
+    if (!part || !HANDS_ON.has(part.type)) return null;
+    return part.type === 'pot' ? 'turn' : 'click';
+  }
+
+  private partType(id: string): string {
+    return this.scene.byId.get(id)?.part.type ?? '';
   }
 
   private hideTip(): void {
@@ -694,7 +811,7 @@ export class BenchController {
         const s = scene.byId.get(pick.part);
         const leg = s?.legs[pick.leg];
         return s && leg
-          ? `${s.label}, ${leg.label.toLowerCase()}: not in a hole. Drag from it to clip on a wire.`
+          ? `${s.label}, ${legName(leg.label)}: not in a hole. Drag from it to clip on a wire.`
           : '';
       }
       case 'end':
@@ -939,11 +1056,19 @@ export class BenchController {
         const s = scene.byId.get(l.part);
         const leg = s?.legs[l.leg];
         if (!s || !leg) continue;
-        if (['battery', 'supply', 'solar'].includes(s.part.type)) return leg.name === '+' ? '+' : '-';
+        if (['battery', 'supply', 'solar', 'generator'].includes(s.part.type))
+          return leg.name === '+' ? '+' : '-';
         if (s.part.type === 'ground') return '-';
       }
       return null;
     };
+    // The leads of an instrument keep their own colours.
+    for (const [x, y] of [a, b])
+      for (const l of this.scene.legsAt.get(pointKey(x, y)) ?? []) {
+        const s = this.scene.byId.get(l.part);
+        const lead = LEADS[`${s?.part.type}.${s?.legs[l.leg]?.name}`];
+        if (lead !== undefined) return lead;
+      }
     const sa = sign(a);
     const sb = sign(b);
     if (sa === '+' || sb === '+') return SLOT.BRICK;

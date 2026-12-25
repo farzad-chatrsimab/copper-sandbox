@@ -10,7 +10,7 @@ import { color } from '../../styles/tokens';
 import { LOD_BLOCKS, type Camera } from './camera';
 import { heartOf, type LiveFrame } from './live';
 import type { Scene } from './scene';
-import { AP } from './sprites';
+import { AP } from './painter';
 
 const { VOID, SLATE, STEEL, FOG, BONE, AMBER, COPPER } = SLOT;
 

@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { formatSI, type PartInstance } from '../../engine';
+  import { formatSI, legName, type PartInstance } from '../../engine';
+  import { ampsText as showAmps, clampedWire, NO_AMPS, wireAmps } from '../bench/live';
+  import { NO_WATTS, voltsText } from '../bench/readings';
+  import { doc } from '../state/doc.svelte';
   import { sim } from '../state/sim.svelte';
 
   interface Props {
@@ -12,14 +15,6 @@
     value: string;
     hint?: string;
   }
-
-  /**
-   * Less current than a multimeter can show (amps) counts as none at all, and so does the
-   * heat it makes (watts): an open switch or a burnt LED still lets a few nanoamps through.
-   */
-  const NO_AMPS = 1e-7;
-  const NO_WATTS = 1e-6;
-  const showAmps = (a: number) => formatSI(Math.abs(a) < NO_AMPS ? 0 : Math.abs(a), 'A');
 
   /** How each reading a part reports is named and shown. */
   const READOUTS: Record<string, { label: string; show: (v: number) => string } | null> = {
@@ -52,6 +47,10 @@
     signal: null,
     most: { label: 'This light lets through about', show: (v) => formatSI(v, 'A') },
     vds: { label: 'Drain to source', show: (v) => formatSI(v, 'V') },
+    phase: null, // the dot on its little screen
+    hz: { label: 'Its note', show: (v) => (v ? formatSI(v, 'Hz') : 'Silent') },
+    loud: { label: 'Loudness', show: (v) => `${Math.round(v * 100)} %` },
+    square: null,
   };
 
   const rows = $derived.by((): Row[] => {
@@ -61,8 +60,21 @@
     if (i === undefined) return [];
     const p = live.netlist.parts[i]!;
     const out: Row[] = [];
+    // (These two show what they measure in a panel of their own.)
+    if (p.type === 'meter' || p.type === 'scope') return [];
+    if (p.type === 'flag') {
+      const v = sim.joined(part.id, 0) ? sim.legVoltage(part.id, 0) : null;
+      return [{ label: 'Voltage here', value: v === null ? 'It touches nothing' : voltsText(v) }];
+    }
+    if (p.type === 'clamp') {
+      const wire = clampedWire(doc.scene, part);
+      const amps = wire === null ? null : wireAmps(live, doc.scene, wire);
+      return [
+        { label: 'Current in the wire', value: amps === null ? 'It is not around a wire' : showAmps(amps) },
+      ];
+    }
     const legs = p.legs;
-    const legName = (j: number) => legs[j]!.label.split(' (')[0]!.toLowerCase();
+    const nameOf = (j: number) => legName(legs[j]!.label);
     if (legs.length === 2 && p.type !== 'ground') {
       const v0 = sim.legVoltage(part.id, 0);
       const v1 = sim.legVoltage(part.id, 1);
@@ -72,7 +84,7 @@
       out.push({
         label: 'Current through',
         value: showAmps(amps),
-        ...(Math.abs(amps) < NO_AMPS ? {} : { hint: `In at the ${legName(amps > 0 ? 0 : 1)}` }),
+        ...(Math.abs(amps) < NO_AMPS ? {} : { hint: `In at the ${nameOf(amps > 0 ? 0 : 1)}` }),
       });
     } else {
       legs.forEach((_, j) => {
@@ -103,7 +115,7 @@
   }
 </script>
 
-{#if sim.powered}
+{#if sim.powered && part.type !== 'meter' && part.type !== 'scope'}
   <section class="live" aria-label="Live readings">
     <h3>Live <span class="dot" class:on={sim.running}></span></h3>
     {#if rows.length}

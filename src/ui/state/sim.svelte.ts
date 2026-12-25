@@ -12,7 +12,9 @@
 import { untrack } from 'svelte';
 import { sfx, type SfxName } from '../../audio/sfx';
 import {
+  autoset,
   compileNetlist,
+  signalOf,
   type BenchEvent,
   type Diagnostic,
   type Netlist,
@@ -23,8 +25,8 @@ import {
   type TimelineInfo,
 } from '../../engine';
 import { SyncHost, WorkerHost, type SimHost } from '../../engine/session/host';
-import { benchSound } from '../../audio/bench';
-import { liveFrame, type LiveFrame } from '../bench/live';
+import { benchSound, type Voice } from '../../audio/bench';
+import { joined, liveFrame, type LiveFrame } from '../bench/live';
 import { doc } from './doc.svelte';
 import { settings } from './settings.svelte';
 import { toast } from './toast.svelte';
@@ -132,7 +134,7 @@ class SimSession {
     this.timeline = NO_TIMELINE;
     this.runtime = [];
     this.netlists.clear();
-    benchSound.update(0);
+    benchSound.update([]);
     if (sound) sfx.play('powerOff');
   }
 
@@ -231,6 +233,23 @@ class SimSession {
 
   part(id: string): PartInstance | undefined {
     return doc.circuit.parts.find((p) => p.id === id);
+  }
+
+  /** Something is connected to a leg of a part. */
+  joined(id: string, leg: number): boolean {
+    const nl = this.live?.netlist;
+    const part = nl?.parts[nl.partIndex.get(id) ?? -1];
+    return !!nl && !!part && joined(nl, part, leg);
+  }
+
+  /** The settings an oscilloscope needs to show what comes in, or null when nothing does. */
+  autoset(id: string): Props | null {
+    const r = this.readouts(id);
+    const props = autoset(
+      this.joined(id, 0) ? signalOf(r, 1) : null,
+      this.joined(id, 1) ? signalOf(r, 2) : null,
+    );
+    return Object.keys(props).length ? props : null;
   }
 
   // ------------------------------------------------------------ readings
@@ -349,6 +368,8 @@ class SimSession {
         const netlist = this.netlists.get(s.version);
         if (!netlist) return;
         for (const v of this.netlists.keys()) if (v < s.version) this.netlists.delete(v);
+        // An oscilloscope only sends a picture when it has a new one.
+        if (!e.full) e.frame.traces = { ...this.live?.frame.traces, ...e.frame.traces };
         this.live = liveFrame(e.frame, netlist);
         this.listen();
         return;
@@ -367,21 +388,30 @@ class SimSession {
     }
   }
 
-  /** Buzzers sound while they are powered. */
+  /** Let the circuit be heard: buzzers, speakers and the beep of a multimeter. */
   private listen(): void {
-    const live = this.live;
-    if (!live || !settings.data.sound) {
-      benchSound.update(0);
-      return;
+    const { live } = this;
+    const voices: Voice[] = [];
+    if (live && this.running && settings.data.sound) {
+      let buzz = 0;
+      for (const p of live.netlist.parts) {
+        const r = live.frame.readouts[p.id];
+        // A buzzer starts at a few milliamps and is fully loud at about 25 mA.
+        if (p.type === 'buzzer') buzz = Math.max(buzz, ((live.frame.i[p.legBase] ?? 0) - 0.003) / 0.022);
+        else if (p.type === 'meter' && r?.beep)
+          voices.push({ id: p.id, hz: 2700, level: 0.7, wave: 'square' });
+        else if (p.type === 'speaker' && r?.hz) {
+          // In slow motion a note is lower, and soon too low to hear.
+          const square = r.square ?? 0;
+          const wave = square > 0.85 ? 'square' : square > 0.64 ? 'sine' : 'triangle';
+          // (Half the power sounds a good deal more than half as loud.)
+          voices.push({ id: p.id, hz: r.hz * this.speed, level: Math.sqrt(r.loud ?? 0), wave });
+        }
+      }
+      // Real active buzzers sing at a couple of kilohertz; a square wave sounds the part.
+      voices.push({ id: 'buzzers', hz: 2300, level: Math.min(1, buzz), wave: 'square' });
     }
-    let level = 0;
-    for (const p of live.netlist.parts) {
-      if (p.type !== 'buzzer') continue;
-      const amps = live.frame.i[p.legBase] ?? 0;
-      // A buzzer starts at a few milliamps and is fully loud at about 25 mA.
-      level = Math.max(level, Math.min(1, Math.max(0, (amps - 0.003) / 0.022)));
-    }
-    benchSound.update(this.running ? level : 0);
+    benchSound.update(voices);
   }
 
   /** The running circuit changed a part for good. Keep that with the circuit. */

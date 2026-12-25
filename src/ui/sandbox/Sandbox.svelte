@@ -20,6 +20,7 @@
   import ProblemsPanel from './ProblemsPanel.svelte';
   import ShareDialog from './ShareDialog.svelte';
   import RunBar from './RunBar.svelte';
+  import ScopeDock from './ScopeDock.svelte';
   import Topbar from './Topbar.svelte';
 
   const NARROW = 900;
@@ -30,6 +31,8 @@
   let inspectorOpen = $state(!narrow());
   let dialog = $state<'circuits' | 'share' | null>(null);
   let remix = $state<string | null>(null);
+  /** The oscilloscope shown big below the bench. */
+  let bigScope = $state<string | null>(null);
 
   const ctl = new BenchController({
     inspect: () => openInspector(),
@@ -297,10 +300,15 @@
       <div class="stage">
         <BenchCanvas controller={ctl} />
       </div>
+      {#if bigScope}
+        <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
+      {/if}
       <ProblemsPanel controller={ctl} onfocus={focusOn} />
     </div>
     {#if inspectorOpen}
-      <div class="side right"><Inspector controller={ctl} {focusToken} /></div>
+      <div class="side right">
+        <Inspector controller={ctl} {focusToken} {bigScope} onbigscope={(id) => (bigScope = id)} />
+      </div>
     {/if}
   </div>
 

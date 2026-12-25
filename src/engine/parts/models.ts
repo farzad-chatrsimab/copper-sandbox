@@ -606,14 +606,14 @@ export const OHM_RANGES: readonly { max: number; inside: number }[] = [
 
 /** What the dial of the multimeter can be turned to, in the order it goes round. */
 export const DIALS = [
-  { key: 'off', name: 'Off', mark: 'OFF' },
-  { key: 'vdc', name: 'V⎓ volts, steady', mark: 'V=' },
-  { key: 'vac', name: 'V~ volts, alternating', mark: 'V~' },
-  { key: 'ohm', name: 'Ω resistance', mark: 'Ω' },
-  { key: 'diode', name: 'Diode test', mark: '▶|' },
-  { key: 'beep', name: 'Continuity (beeps)', mark: '•))' },
-  { key: 'ma', name: 'mA⎓ small currents', mark: 'mA' },
-  { key: 'a', name: '10 A⎓ big currents', mark: '10A' },
+  { key: 'off', name: 'Off', short: 'switched off', mark: 'OFF' },
+  { key: 'vdc', name: 'Volts, steady (DC)', short: 'on DC volts', mark: 'V=' },
+  { key: 'vac', name: 'Volts, alternating (AC)', short: 'on AC volts', mark: 'V~' },
+  { key: 'ohm', name: 'Resistance (Ω)', short: 'on ohms', mark: 'Ω' },
+  { key: 'diode', name: 'Diode test', short: 'on diode test', mark: '▶|' },
+  { key: 'beep', name: 'Continuity (beeps)', short: 'on continuity', mark: '•))' },
+  { key: 'ma', name: 'Milliamps, up to 400 mA', short: 'on mA', mark: 'mA' },
+  { key: 'a', name: 'Amps, up to 10 A (10 A jack)', short: 'on 10 A', mark: '10A' },
 ] as const;
 
 export type Dial = (typeof DIALS)[number]['key'];

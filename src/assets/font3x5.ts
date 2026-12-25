@@ -2,7 +2,7 @@
  * An original 3×5 pixel font for on-board labels and values. Each glyph is five rows of
  * characters (`#` = lit), three wide unless it needs more room (Ω is five). A glyph
  * advances its width plus one pixel; lines are 6 pixels. Lower-case letters are drawn
- * with the upper-case shapes, except the micro sign µ.
+ * with the upper-case shapes, except the micro sign µ (and ₘ, for the milli in mV and mA).
  */
 const G: Record<string, string> = {
   A: '.#.|#.#|###|#.#|#.#',
@@ -81,8 +81,10 @@ const G: Record<string, string> = {
   '↓': '.#.|.#.|.#.|###|.#.',
   '·': '...|...|.#.|...|...',
   '▮': '###|###|###|###|###',
-  // Electronics: ohms, micro, degrees, plus-minus.
+  // Electronics: ohms, milli, micro, degrees, minus, plus-minus.
   Ω: '.###.|#...#|#...#|.#.#.|##.##',
+  ₘ: '.....|.....|####.|#.#.#|#.#.#',
+  '−': '...|...|###|...|...',
   µ: '...|#.#|#.#|###|#..',
   '°': '.#.|#.#|.#.|...|...',
   '±': '.#.|###|.#.|...|###',

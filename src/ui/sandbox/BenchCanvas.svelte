@@ -3,6 +3,7 @@
   import { onPaletteChange } from '../../styles/tokens';
   import type { BenchController } from '../bench/controller.svelte';
   import { Flow, segments } from '../bench/live';
+  import { readingAt } from '../bench/readings';
   import { render, type LiveDraw } from '../bench/render';
   import { pace, Smoke, smoking } from '../bench/smoke';
   import { doc } from '../state/doc.svelte';
@@ -66,6 +67,7 @@
             dots: settings.data.currentDots,
             electrons: settings.data.flow === 'electron',
             clock,
+            speed: sim.speed,
           },
         }
       : null;
@@ -164,6 +166,20 @@
     ctl.pointerDown(e);
   }
 
+  /** Numbers that change all the time can't be read: new ones come this often (ms). */
+  const READ_EVERY = 200;
+  /** What a meter would say about the thing the tooltip is about. */
+  let reading = $state('');
+  let read = { tip: null as typeof ctl.tip, at: 0 };
+  $effect(() => {
+    const { tip } = ctl;
+    const { live } = sim;
+    const now = performance.now();
+    if (tip === read.tip && live && sim.running && now - read.at < READ_EVERY) return;
+    read = { tip, at: now };
+    reading = tip && live ? readingAt(doc.scene, live, tip.pick) : '';
+  });
+
   const selectionText = $derived.by(() => {
     const s = doc.selection;
     const n = s.parts.size + s.wires.size + s.notes.size;
@@ -194,6 +210,7 @@
   ></canvas>
   {#if ctl.tip}
     <div class="tip" style:left="{ctl.tip.x + 14}px" style:top="{ctl.tip.y + 18}px" role="tooltip">
+      {#if reading}<b class="reading mono">{reading}</b>{/if}
       {ctl.tip.text}
     </div>
   {/if}
@@ -237,6 +254,11 @@
     pointer-events: none;
     z-index: 5;
     box-shadow: 3px 3px 0 0 rgb(0 0 0 / 0.5);
+  }
+  .reading {
+    display: block;
+    font-size: 19px;
+    color: var(--ui-ok);
   }
   .empty {
     position: absolute;

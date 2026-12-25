@@ -144,7 +144,9 @@ export function autoset(one: Signal | null, two: Signal | null): Props {
   const lead = second ? two : one;
   if (!lead) return out;
   out.source = second ? '2' : '1';
-  out.level = Number(((lead.hi + lead.lo) / 2).toPrecision(2));
+  // (As exact as matters for a signal of this size.)
+  const step = 10 ** Math.floor(Math.log10(Math.max(1e-3, lead.hi - lead.lo))) / 20;
+  out.level = Number((Math.round((lead.hi + lead.lo) / 2 / step) * step).toPrecision(3)) + 0;
   out.mode = 'auto';
   if (lead.hz) out.time = enough(SCOPE.times, 2.5 / lead.hz / SCOPE.across);
   return out;

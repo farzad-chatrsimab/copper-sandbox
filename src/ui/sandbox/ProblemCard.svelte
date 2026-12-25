@@ -18,6 +18,7 @@
     void doc.version;
     return (d.actions ?? []).filter((a) => canFix(a, doc.circuit.parts));
   });
+  const fused = $derived(!!d.broken && doc.scene.byId.get(d.broken)?.part.type === 'meter');
   const label = $derived(d.broken ? (doc.scene.labels.get(d.broken) ?? 'it') : '');
 
   /** Just used: a double click must not turn a part round and straight back again. */
@@ -57,7 +58,7 @@
       {#if d.broken}
         <button class="btn btn-sm" onclick={() => use(() => ctl.replace([d.broken!]))}>
           <Icon name="reset" size={16} />
-          Replace {label}
+          {fused ? 'Replace its fuse' : `Replace ${label}`}
         </button>
       {/if}
     </div>

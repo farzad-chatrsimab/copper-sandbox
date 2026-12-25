@@ -68,8 +68,10 @@ export interface SimFrame {
   t: number;
   /** Voltage of every net (NaN for nets with nothing to measure). */
   v: Float64Array;
-  /** Average voltage of every net since the last frame. */
+  /** Average voltage of every net since the last frame, and the lowest and the highest. */
   vAvg: Float64Array;
+  vLow: Float64Array;
+  vHigh: Float64Array;
   /** Average current into every leg since the last frame (netlist leg order). */
   i: Float64Array;
   /** Average heat in every part since the last frame (W). */
@@ -135,6 +137,8 @@ export class Simulator {
   private readonly accI: Float64Array;
   private readonly accP: Float64Array;
   private readonly accV: Float64Array;
+  private readonly accLow: Float64Array;
+  private readonly accHigh: Float64Array;
   private accT = 0;
 
   constructor(netlist: Netlist, options: SimOptions = {}) {
@@ -182,6 +186,8 @@ export class Simulator {
     this.accI = new Float64Array(netlist.legCount);
     this.accP = new Float64Array(netlist.parts.length);
     this.accV = new Float64Array(netlist.nets.length);
+    this.accLow = new Float64Array(netlist.nets.length).fill(Infinity);
+    this.accHigh = new Float64Array(netlist.nets.length).fill(-Infinity);
     if (options.pace) this.pace(options.pace);
     if (options.carry) this.adopt(options.carry);
   }
@@ -495,7 +501,11 @@ export class Simulator {
     });
     for (let k = 0; k < this.legI.length; k++) this.accI[k]! += this.legI[k]! * h;
     nl.nets.forEach((net, k) => {
-      if (net.node >= 0) this.accV[k]! += this.x[net.node]! * h;
+      if (net.node < 0) return;
+      const u = this.x[net.node]!;
+      this.accV[k]! += u * h;
+      if (u < this.accLow[k]!) this.accLow[k] = u;
+      if (u > this.accHigh[k]!) this.accHigh[k] = u;
     });
     this.accT += h;
   }
@@ -583,9 +593,14 @@ export class Simulator {
     const nl = this.netlist;
     const v = new Float64Array(nl.nets.length);
     const vAvg = new Float64Array(nl.nets.length);
-    nl.nets.forEach((_, k) => {
+    const vLow = new Float64Array(nl.nets.length);
+    const vHigh = new Float64Array(nl.nets.length);
+    nl.nets.forEach(({ node }, k) => {
       v[k] = this.netVoltage(k);
-      vAvg[k] = this.accT > 0 && nl.nets[k]!.node >= 0 ? this.accV[k]! / this.accT : v[k]!;
+      const some = this.accT > 0 && node >= 0;
+      vAvg[k] = some ? this.accV[k]! / this.accT : v[k]!;
+      vLow[k] = some ? this.accLow[k]! : v[k]!;
+      vHigh[k] = some ? this.accHigh[k]! : v[k]!;
     });
     let i: Float64Array;
     const p = new Float64Array(nl.parts.length);
@@ -608,11 +623,18 @@ export class Simulator {
       const trace = d.trace();
       if (trace) traces[d.id] = trace;
     }
+    this.forgetFrame();
+    return { t: this.t, v, vAvg, vLow, vHigh, i, p, readouts, traces };
+  }
+
+  /** Start averaging anew. */
+  private forgetFrame(): void {
     this.accI.fill(0);
     this.accP.fill(0);
     this.accV.fill(0);
+    this.accLow.fill(Infinity);
+    this.accHigh.fill(-Infinity);
     this.accT = 0;
-    return { t: this.t, v, vAvg, i, p, readouts, traces };
   }
 
   /** Take (and clear) what happened since last time. */
@@ -650,10 +672,7 @@ export class Simulator {
     this.histS.set(s.histS);
     this.histCount = s.histCount;
     this.devices.forEach((d, i) => d?.restore(s.devices[i]!, true));
-    this.accI.fill(0);
-    this.accP.fill(0);
-    this.accV.fill(0);
-    this.accT = 0;
+    this.forgetFrame();
     this.events = [];
   }
 

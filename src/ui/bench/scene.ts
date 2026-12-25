@@ -6,6 +6,7 @@
 import {
   bodyOf,
   holesOf,
+  legName,
   legsOf,
   PART_DEFS,
   partLabels,
@@ -256,7 +257,7 @@ export function describePoint(scene: Scene, x: number, y: number): string {
     const l = legs[0]!;
     const s = scene.byId.get(l.part);
     const leg = s?.legs[l.leg];
-    if (s && leg) return `${s.label} (${leg.label.toLowerCase()})`;
+    if (s && leg) return `${s.label} (${legName(leg.label)})`;
   }
   return 'the bench';
 }

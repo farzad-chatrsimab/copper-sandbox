@@ -21,6 +21,7 @@ import {
   type Props,
   type Pt,
 } from './types';
+import { legName, midSentence } from './units';
 
 export interface NetEdge {
   /** Point indices within the net. */
@@ -294,7 +295,7 @@ export function compileNetlist(circuit: Circuit): Netlist {
     net.label = strip
       ? stripLabels.get(strip)!
       : leg
-        ? `${parts[leg.part]!.label} ${parts[leg.part]!.legs[leg.leg]!.label.toLowerCase()}`
+        ? `${parts[leg.part]!.label} ${legName(parts[leg.part]!.legs[leg.leg]!.label)}`
         : 'a loose wire';
   }
 
@@ -543,7 +544,7 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
     } else if (part.type === 'meter') {
       out.push(...meterChecks(nl, part));
     } else if (looseRequired.length && !unplugged.has(part)) {
-      const names = looseRequired.map((l) => l.label.toLowerCase());
+      const names = looseRequired.map((l) => midSentence(l.label));
       const lost = `${part.label}'s ${names.join(' and ')} ${names.length > 1 ? "don't" : "doesn't"} connect to any other part`;
       out.push({
         code: 'floating-leg',
@@ -590,7 +591,7 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
         code: 'shorted-part',
         severity: 'warning',
         title: `${part.label} ${joined.title}`,
-        detail: `${part.label}'s ${a.label.toLowerCase()} and ${b.label.toLowerCase()} are both connected to ${via}, so ${joined.so}.`,
+        detail: `${part.label}'s ${midSentence(a.label)} and ${midSentence(b.label)} are both connected to ${via}, so ${joined.so}.`,
         fix: !place
           ? 'Take away the wire that joins them.'
           : part.legs.length === 2

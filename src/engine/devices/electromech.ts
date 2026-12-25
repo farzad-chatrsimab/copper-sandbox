@@ -314,11 +314,19 @@ export class Speaker extends Resistor {
     if (d.length) this.cone.load(d);
   }
 
-  /** The note it plays, and how loud (1 = as loud as it gets). A steady voltage makes no sound. */
+  /**
+   * The note it plays, how loud (1 = as loud as it gets), and how square its wave is (1: quite;
+   * a sine is 0.71, a triangle 0.58). A steady voltage makes no sound.
+   */
   protected override readouts(): Readouts {
     const s = this.damage ? null : this.cone.signal();
-    if (!s?.hz) return { ...super.readouts(), hz: 0, loud: 0 };
-    const moving = Math.max(0, s.rms ** 2 - s.mean ** 2);
-    return { ...super.readouts(), hz: s.hz, loud: Math.min(1, Math.sqrt(moving / this.r / LOUD)) };
+    if (!s?.hz) return { ...super.readouts(), hz: 0, loud: 0, square: 0 };
+    const moving = Math.sqrt(Math.max(0, s.rms ** 2 - s.mean ** 2));
+    return {
+      ...super.readouts(),
+      hz: s.hz,
+      loud: Math.min(1, moving / Math.sqrt(this.r * LOUD)),
+      square: (2 * moving) / (s.hi - s.lo),
+    };
   }
 }
