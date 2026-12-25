@@ -11,7 +11,7 @@
 import { partLabels } from './circuit';
 import { holesOf, legsOf, layoutOf, type PlacedHole } from './geometry';
 import { damageOf, damageText } from './parts/damage';
-import { PART_DEFS, resolveProps, type PartDef } from './parts/defs';
+import { BYPASSED, PART_DEFS, resolveProps, type Joined, type PartDef } from './parts/defs';
 import { pointKey, type Circuit, type Diagnostic, type PartInstance, type Props, type Pt } from './types';
 
 export interface NetEdge {
@@ -374,8 +374,32 @@ function signatureOf(parts: CompiledPart[]): string {
 
 // ------------------------------------------------------------------ static checks
 
+/**
+ * Two legs that are joined outside a part and leave it nothing to do. Joined legs are no mistake
+ * by themselves: a relay's coil and its contact may well share a rail, and a potentiometer with
+ * its wiper on one end is a variable resistor.
+ */
+function wronglyJoined(part: CompiledPart, wired: (leg: CompiledLeg) => boolean): Joined | null {
+  const net = (i: number) => part.legs[i]!.net;
+  const inside = (i: number, j: number) =>
+    part.def.bridges?.some((g) => g.includes(i) && g.includes(j)) ?? false;
+  for (const all of part.def.isolated ?? [part.legs.map((_, i) => i)]) {
+    // Everything there is on one side of it, or everything that is in use, is one piece of metal.
+    for (const legs of [all, all.filter((i) => wired(part.legs[i]!))]) {
+      const [i] = legs;
+      const j = legs.find((k) => k !== i && !inside(i!, k));
+      if (j === undefined || legs.some((k) => net(k) !== net(i!))) continue;
+      return { legs: [part.legs[i!]!.name, part.legs[j]!.name], ...BYPASSED };
+    }
+  }
+  const leg = (name: string) => part.legs.find((l) => l.name === name)?.net;
+  return part.def.keepApart?.find(({ legs: [a, b] }) => leg(a) === leg(b)) ?? null;
+}
+
 function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic[] {
   const out: Diagnostic[] = [];
+  /** Parts that don't connect to any other part yet. */
+  const unplugged = new Set<CompiledPart>();
   const where = (net: number) => {
     const strip = nl.nets[net]!.strips[0];
     return strip ? stripLabels.get(strip)! : null;
@@ -394,14 +418,14 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
         parts: [part.id],
       });
     }
-    const bridged = new Set<string>();
-    for (const g of part.def.bridges ?? []) for (const a of g) for (const b of g) bridged.add(`${a},${b}`);
 
     // Legs that lead to no other part.
     const dead = (net: number) => nl.nets[net]!.legs.every((l) => l.part === part.index);
     const loose = part.legs.filter((l) => dead(l.net));
     const looseRequired = loose.filter((l) => !l.optional);
-    if (loose.length === part.legs.length) {
+    const joined = wronglyJoined(part, (l) => !looseRequired.length && !loose.includes(l));
+    if (loose.length === part.legs.length) unplugged.add(part);
+    if (unplugged.has(part) && !joined) {
       const touching = part.legs.some((l) => nl.nets[l.net]!.points.length > 1 || l.hole);
       out.push({
         code: 'unplugged',
@@ -413,7 +437,7 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
         fix: 'Put other parts in the same columns as its legs, or run wires to them.',
         parts: [part.id],
       });
-    } else if (looseRequired.length) {
+    } else if (looseRequired.length && !unplugged.has(part)) {
       const names = looseRequired.map((l) => l.label.toLowerCase());
       out.push({
         code: 'floating-leg',
@@ -425,17 +449,11 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
       });
     }
 
-    // Two legs of one part in the same net.
-    const pairs: [number, number][] = [];
-    for (let i = 0; i < part.legs.length; i++) {
-      for (let j = i + 1; j < part.legs.length; j++) {
-        if (part.legs[i]!.net === part.legs[j]!.net && !bridged.has(`${i},${j}`)) pairs.push([i, j]);
-      }
-    }
-    if (!pairs.length) continue;
-    const [i, j] = pairs[0]!;
-    const a = part.legs[i]!;
-    const b = part.legs[j]!;
+    if (!joined) continue;
+    const [a, b] = joined.legs.map((name) => part.legs.find((l) => l.name === name)!) as [
+      CompiledLeg,
+      CompiledLeg,
+    ];
     const place = where(a.net);
     const via = place ? `the metal strip under ${place}` : 'a wire';
     if (part.type === 'battery') {
@@ -451,10 +469,11 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
       out.push({
         code: 'shorted-part',
         severity: 'warning',
-        title: `${part.label} is bypassed`,
-        detail: `${part.label}'s ${a.label.toLowerCase()} and ${b.label.toLowerCase()} are both connected to ${via}, so current takes the metal instead and ${part.label} does nothing.`,
-        fix:
-          place && part.legs.length === 2
+        title: `${part.label} ${joined.title}`,
+        detail: `${part.label}'s ${a.label.toLowerCase()} and ${b.label.toLowerCase()} are both connected to ${via}, so ${joined.so}.`,
+        fix: !place
+          ? 'Take away the wire that joins them.'
+          : part.legs.length === 2
             ? 'Turn it so its legs sit in two different columns (across them, not along one).'
             : 'Move one leg to a different column.',
         parts: [part.id],
@@ -464,7 +483,7 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
 
   // MOSFET gates that nothing drives.
   for (const part of nl.parts) {
-    if (part.type !== 'nmos' && part.type !== 'pmos') continue;
+    if ((part.type !== 'nmos' && part.type !== 'pmos') || unplugged.has(part)) continue;
     const gate = part.legs.find((l) => l.name === 'G');
     if (!gate) continue;
     const others = nl.nets[gate.net]!.legs.filter(

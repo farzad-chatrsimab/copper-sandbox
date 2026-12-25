@@ -143,6 +143,65 @@ describe('compileNetlist', () => {
     const d = nl.diagnostics.find((q) => q.code === 'shorted-part');
     expect(d?.title).toBe('R1 is bypassed');
     expect(d?.detail).toContain('column 4 (a–e)');
+    // That says it: no need to add that it isn't connected to anything else.
+    expect(nl.diagnostics.filter((q) => q.parts?.[0] === d!.parts![0])).toHaveLength(1);
+  });
+
+  /** What it says about a part with legs joined ("a w") and every leg in use, but for `free`. */
+  function joining(type: string, legs: string, free: string[] = []) {
+    const b = new CircuitBuilder();
+    const x = b.part(type, 0, 0);
+    const [first, second] = legs.split(' ') as [string, string];
+    b.connect(x, first, x, second);
+    const { parts } = compileNetlist(b.circuit);
+    parts[0]!.legs.forEach(({ name }, i) => {
+      if (name === second || free.includes(name)) return;
+      b.connect(x, name, b.part('resistor', 40 + 10 * i, 40), 'a');
+    });
+    return compileNetlist(b.circuit).diagnostics.filter((d) => d.parts?.[0] === x);
+  }
+
+  it('knows that legs may well belong together', () => {
+    // A variable resistor, a relay with its coil and contact on one rail, a transistor as a diode…
+    for (const [type, legs] of [
+      ['pot', 'w a'],
+      ['pot', 'w b'],
+      ['relay', 'c1 com'],
+      ['relay', 'c2 nc'],
+      ['slide', 'c a'],
+      ['npn', 'B C'],
+      ['pnp', 'B C'],
+      ['nmos', 'G D'],
+      ['pmos', 'G D'],
+    ] as const) {
+      expect(joining(type, legs), `${type} ${legs}`).toEqual([]);
+    }
+  });
+
+  it('spots joined legs that leave a part nothing to do', () => {
+    for (const [type, legs, free, title, so] of [
+      ['button', 'a1 b2', [], 'SW1 is bypassed', 'current takes the metal instead and the part does nothing'],
+      ['npn', 'C E', [], 'Q1 is bypassed', 'the part does nothing'],
+      ['pmos', 'D S', [], 'Q1 is bypassed', 'the part does nothing'],
+      ['npn', 'B E', [], "Q1 can't switch on", 'there is never any voltage between them and it stays off'],
+      ['nmos', 'G S', [], "Q1 can't switch on", 'it stays off'],
+      ['slide', 'a b', [], 'SW1 makes no difference', 'it does the same whichever side it is on'],
+      ['relay', 'nc no', [], 'K1 makes no difference', 'it does the same on and off'],
+      ['relay', 'c1 c2', [], 'K1 is bypassed', 'the part does nothing'],
+      // Nothing uses the leg that would have made it useful.
+      ['slide', 'c a', ['b'], 'SW1 is bypassed', 'the part does nothing'],
+      ['pot', 'w a', ['b'], 'RV1 is bypassed', 'the part does nothing'],
+      ['relay', 'com no', ['nc'], 'K1 is bypassed', 'the part does nothing'],
+    ] as const) {
+      const list = joining(type, legs, [...free]);
+      expect(
+        list.map((d) => d.title),
+        `${type} ${legs}`,
+      ).toEqual([title]);
+      expect(list[0]!.detail).toContain(so);
+      // There is no breadboard here, so no talk of columns either.
+      expect(list[0]!.fix).toBe('Take away the wire that joins them.');
+    }
   });
 
   it('spots a short-circuited battery', () => {
@@ -163,6 +222,13 @@ describe('compileNetlist', () => {
     const floating = nl.diagnostics.find((q) => q.code === 'floating-leg' && q.parts?.[0] === led);
     expect(floating?.detail).toContain('cathode');
     expect(nl.diagnostics.some((q) => q.code === 'unplugged' && q.title.startsWith('R1'))).toBe(true);
+  });
+
+  it('has one thing to say about a MOSFET lying on the bench', () => {
+    const b = new CircuitBuilder();
+    const q = b.part('nmos', 10, 0);
+    const about = compileNetlist(b.circuit).diagnostics.filter((d) => d.parts?.[0] === q);
+    expect(about.map((d) => d.code)).toEqual(['unplugged']);
   });
 
   it('spots a floating MOSFET gate', () => {

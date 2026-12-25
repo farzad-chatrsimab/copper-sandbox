@@ -65,6 +65,19 @@ export interface Rect {
   h: number;
 }
 
+/** What joining its legs does to most parts. */
+export const BYPASSED = {
+  title: 'is bypassed',
+  so: 'current takes the metal instead and the part does nothing',
+};
+
+/** Two legs that shouldn't be joined: "SW1 makes no difference", "… so it stays off". */
+export interface Joined {
+  legs: [string, string];
+  title: string;
+  so: string;
+}
+
 export interface PartDef {
   type: string;
   name: string;
@@ -82,6 +95,11 @@ export interface PartDef {
    * A relay's coil and its contacts are separate circuits.
    */
   isolated?: number[][];
+  /**
+   * Legs that leave the part nothing to do when they are joined outside it, and what that
+   * comes to. (That all of its legs shouldn't be joined goes without saying.)
+   */
+  keepApart?: Joined[];
   /** For sources: the leg that is 0 V when nothing else says where 0 V is. */
   refLeg?: string;
   props: PropSpec[];
@@ -94,6 +112,19 @@ export interface PartDef {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/**
+ * A transistor's current must go through it, and it only switches on with a voltage on its base
+ * (or gate). Its base on its collector is fine: that makes a diode.
+ */
+const transistorLegs = (from: string, to: string, control: string): Joined[] => [
+  { legs: [from, to], ...BYPASSED },
+  {
+    legs: [control, to],
+    title: "can't switch on",
+    so: 'there is never any voltage between them and it stays off',
+  },
+];
 
 const fixed =
   <T>(v: T) =>
@@ -452,6 +483,9 @@ const PARTS: PartDef[] = [
       { name: 'c', label: 'Common (middle)', dx: 1, dy: 0 },
       { name: 'b', label: 'Right', dx: 2, dy: 0, optional: true },
     ]),
+    keepApart: [
+      { legs: ['a', 'b'], title: 'makes no difference', so: 'it does the same whichever side it is on' },
+    ],
     props: [
       {
         key: 'right',
@@ -577,6 +611,7 @@ const PARTS: PartDef[] = [
     prefix: 'Q',
     polarized: true,
     legs: (props) => to92(BJTS[String(props.model)]?.pinout),
+    keepApart: transistorLegs('C', 'E', 'B'),
     props: [
       {
         key: 'model',
@@ -597,6 +632,7 @@ const PARTS: PartDef[] = [
     prefix: 'Q',
     polarized: true,
     legs: (props) => to92(BJTS[String(props.model)]?.pinout),
+    keepApart: transistorLegs('C', 'E', 'B'),
     props: [
       {
         key: 'model',
@@ -617,6 +653,7 @@ const PARTS: PartDef[] = [
     prefix: 'Q',
     polarized: true,
     legs: (props) => to92(MOSFETS[String(props.model)]?.pinout ?? ['S', 'G', 'D']),
+    keepApart: transistorLegs('D', 'S', 'G'),
     props: [
       {
         key: 'model',
@@ -637,6 +674,7 @@ const PARTS: PartDef[] = [
     prefix: 'Q',
     polarized: true,
     legs: (props) => to92(MOSFETS[String(props.model)]?.pinout ?? ['D', 'G', 'S']),
+    keepApart: transistorLegs('D', 'S', 'G'),
     props: [
       {
         key: 'model',
@@ -713,6 +751,7 @@ const PARTS: PartDef[] = [
       [0, 3],
       [1, 2, 4],
     ],
+    keepApart: [{ legs: ['nc', 'no'], title: 'makes no difference', so: 'it does the same on and off' }],
     props: [
       {
         key: 'volts',
