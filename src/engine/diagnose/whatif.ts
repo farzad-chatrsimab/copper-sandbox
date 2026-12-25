@@ -78,7 +78,7 @@ export class Scene {
       } else {
         const def = PART_DEFS.resistor!;
         const leg = p.legs[c.leg]!;
-        const extra = (net: number) => ({ ...leg, net });
+        const extra = (name: string, net: number) => ({ ...leg, name, net });
         const net = nets.length;
         nets.push({
           index: net,
@@ -97,7 +97,7 @@ export class Scene {
           label: '',
           def,
           props: resolveProps(def, { ohms: c.series, watts: 2 }),
-          legs: [extra(leg.net), extra(net)],
+          legs: [extra('a', leg.net), extra('b', net)],
           legBase: legCount,
         });
         legCount += 2;
@@ -186,10 +186,11 @@ export class Trial {
     return this.sim.legVoltage(part, from) - this.sim.legVoltage(part, to);
   }
 
-  /** The share of a battery's volts that is lost inside it because of everything but one resistor. */
-  dragged(battery: string, but: string): number {
+  /** What a battery loses inside it because of everything but one resistor. */
+  dragged(battery: string, but: string): { volts: number; share: number } {
     const { emf = 0, amps = 0, ohms = 0 } = this.sim.readouts(battery);
-    return emf ? ((Math.abs(amps) - Math.abs(this.amps(but, 'a'))) * ohms) / emf : 0;
+    const volts = (Math.abs(amps) - Math.abs(this.amps(but, 'a'))) * ohms;
+    return { volts, share: emf ? volts / emf : 0 };
   }
 
   /** Heat made in a part (W). */

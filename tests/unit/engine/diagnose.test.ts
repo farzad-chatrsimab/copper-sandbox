@@ -756,6 +756,71 @@ describe('explanations that name the culprit', () => {
     expect(d!.fix).toContain('7.1 V ÷ 20 mA = 355 Ω, and 390 Ω is the next size up');
   });
 
+  it('two transistors that drag the battery down for each other', () => {
+    // Either base pulls the 6 V down to 1 V. Worked out for that, 33 Ω would seem to do.
+    const parts: Record<string, [string, Props]> = {
+      B: ['battery', AA4],
+      Q1: ['npn', { model: '2N3904' }],
+      Q2: ['npn', { model: '2N3904' }],
+      L1: ['led', {}],
+      L2: ['led', {}],
+      R1: ['resistor', { ohms: 220 }],
+      R2: ['resistor', { ohms: 220 }],
+    };
+    const loads = 'B.+ R1.a, R1.b L1.a, L1.k Q1.C, Q1.E B.-, B.+ R2.a, R2.b L2.a, L2.k Q2.C, Q2.E B.-';
+    const broke = breakages(simulate(wired(parts, `${loads}, B.+ Q1.B, B.+ Q2.B`)), 1);
+    expect(broke.map((d) => d.title)).toEqual(['Q1 burned out', 'Q2 burned out']);
+    // (6 V − 0.8 V) ÷ 10 mA = 520 Ω.
+    for (const d of broke) expect(d.fix).toBe('Put a 560 Ω resistor in front of its base.');
+    const [get] = broke[0]!.actions!;
+    if (get?.kind !== 'place') throw new Error('nothing to place');
+    const cured = wired(
+      { ...parts, R3: [get.type, get.props], R4: [get.type, get.props] },
+      `${loads}, B.+ R3.a, R3.b Q1.B, B.+ R4.a, R4.b Q2.B`,
+    );
+    expect(problems(simulate(cured), 5)).toEqual([]);
+  });
+
+  /** What the warnings about a part offer to do. */
+  const offers = (b: CircuitBuilder, part: string, seconds: number): string[] => {
+    const sim = simulate(b);
+    const monitor = new Monitor();
+    sim.run(seconds);
+    monitor.look(sim);
+    const about = monitor.list.filter((d) => d.parts![0] === part);
+    return about.flatMap((d) => d.actions ?? []).map((a) => a.label);
+  };
+
+  it('a resistor that has to stand all of the battery’s volts later on', () => {
+    // Q2 holds the 9 V down to 1 V. Without it, Q1's 140 mA make 1.2 W in those 68 Ω.
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        Q1: ['npn', { model: '2N3904' }],
+        Q2: ['npn', { model: '2N3904' }],
+        RB: ['resistor', { ohms: 47, watts: 2 }],
+        RC: ['resistor', { ohms: 1000 }],
+      },
+      'B.+ Q1.C, B.+ RB.a, RB.b Q1.B, Q1.E B.-, B.+ Q2.B, B.+ RC.a, RC.b Q2.C, Q2.E B.-',
+    );
+    expect(offers(b, 'Q1', 0.2)).toEqual(['Get a 68 Ω, 2 W resistor']);
+  });
+
+  it('an LED that has nothing to do with the battery that is dragged down', () => {
+    const b = wired(
+      {
+        B: ['battery', NINE],
+        L: ['led', {}],
+        R: ['resistor', { ohms: 100 }],
+        B2: ['battery', AA4],
+        Q: ['npn', { model: '2N3904' }],
+        RC: ['resistor', { ohms: 220 }],
+      },
+      'B.+ R.a, R.b L.a, L.k B.-, B2.+ Q.B, B2.+ RC.a, RC.b Q.C, Q.E B2.-',
+    );
+    expect(offers(b, 'L', 0.1)).toEqual(['Change R1 to 390 Ω']);
+  });
+
   it('a potentiometer whose resistor is at the wrong leg to help', () => {
     const b = wired(
       {

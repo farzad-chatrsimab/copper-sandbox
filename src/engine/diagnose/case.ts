@@ -5,7 +5,7 @@ import { damageOf } from '../parts/damage';
 import type { Moment, Simulator } from '../sim/simulator';
 import type { FixAction, PartChange, Props } from '../types';
 import { eValues } from '../units';
-import { inSeries } from './trace';
+import { followCurrent, inSeries } from './trace';
 import { EXTRA, Scene, type Change, type Trial } from './whatif';
 import { an, nextUp, ohm, rating, ratingFor } from './words';
 
@@ -152,19 +152,33 @@ export class Case {
     // gets mended), and then the resistor has to do with all of the battery's volts.
     t.set(id, { ohms: exact });
     judged(t);
-    const tired = this.scene.netlist.parts.filter((p) => p.type === 'battery' && t.dragged(p.id, id) > 0.1);
-    for (const p of tired) {
-      settings.push({ part: p.id, props: { rint: 0 } });
+    const amps = Math.abs(t.amps(id, 'a'));
+    const { netlist, moment } = this.scene;
+    const tired = netlist.parts
+      .filter((p) => p.type === 'battery')
+      .map((p) => ({ battery: p, ...t.dragged(p.id, id) }))
+      .filter((p) => p.share > 0.1);
+    /** Volts that will come back, as far as they aren't in the answer yet. */
+    let back = 0;
+    for (const { battery, volts } of tired) {
+      settings.push({ part: battery.id, props: { rint: 0 } });
       const fresh = enough();
-      if (fresh === null) settings.pop();
-      else exact = fresh;
+      if (fresh !== null) {
+        exact = fresh;
+        continue;
+      }
+      // With a base straight across it, a battery that never gives in has no solution.
+      settings.pop();
+      if (followCurrent(netlist, moment.amps, this.part).includes(battery)) back += volts;
     }
     // There is no trouble to begin with.
     if (exact === LEAST) return null;
+    // The part is at its limit already: the resistor gets all of what comes back.
+    if (back && amps > 1e-6) exact += back / amps;
     // The next standard value up that can also stand its own heat.
     for (const ohms of eValues(nextUp(Math.max(1, exact)), MOST)) {
       const { load, heat } = at(ohms);
-      const watts = ratingFor(heat);
+      const watts = ratingFor(back ? Math.max(heat, (amps * exact) ** 2 / ohms) : heat);
       if (load <= 1.05 && watts) return { swap, exact, ohms, watts };
     }
     return null;
