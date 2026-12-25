@@ -117,6 +117,9 @@ export class Case {
       if (p.type === 'pot') for (const turn of [0, 1]) settings.push({ part: p.id, props: { turn } });
       if (LIT.has(p.type)) settings.push({ part: p.id, props: { lux: 1e5 } });
     }
+    // It has to be enough at the top and at the bottom of a wave as well.
+    for (const p of this.scene.netlist.parts)
+      if (p.type === 'generator') for (const hold of [1, -1]) settings.push({ part: p.id, props: { hold } });
     const base = o.with ?? [];
     const judged = this.judge(read, base);
     const t = this.scene.try(swap ? base : [...base, { part: this.id, leg: o.leg ?? 0, series: LEAST }]);
@@ -131,7 +134,7 @@ export class Case {
         t.set(s.part, s.props);
         load = Math.max(load, judged(t));
         heat = Math.max(heat, t.heat(id));
-        t.set(s.part, before);
+        t.set(s.part, { hold: 0, ...before });
       }
       return { load, heat };
     };

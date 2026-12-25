@@ -2,7 +2,8 @@
 import type { CompiledPart } from '../netlist';
 import { OpAmp, Regulator, TempSensor, Timer } from './chips';
 import type { Device, DeviceEvent } from './device';
-import { Motor, Relay } from './electromech';
+import { Motor, Relay, Speaker } from './electromech';
+import { Generator, Meter, Scope } from './instruments';
 import { LedArray, PhotoTransistor, SolarPanel } from './light';
 import { Bulb, Button, Capacitor, Fuse, Inductor, Ldr, Ntc, Pot, Resistor, Switch } from './passive';
 import { Bjt, Bridge, Diode, Mosfet } from './semis';
@@ -10,7 +11,7 @@ import { Battery, Supply } from './sources';
 
 export type { Device, DeviceEvent, Facts, Fault, PartSound, Strain } from './device';
 
-/** The physics for a part, or null for parts with none of their own (ground symbols). */
+/** The physics for a part, or null for parts with none of their own (ground symbols, flags). */
 export function createDevice(
   part: CompiledPart,
   nodes: number[],
@@ -20,8 +21,9 @@ export function createDevice(
   const legNames = part.legs.map((l) => l.name);
   switch (part.type) {
     case 'resistor':
-    case 'speaker':
       return new Resistor(ctx);
+    case 'speaker':
+      return new Speaker(ctx);
     case 'ldr':
       return new Ldr(ctx);
     case 'ntc':
@@ -50,6 +52,12 @@ export function createDevice(
       return new Supply(ctx);
     case 'solar':
       return new SolarPanel(ctx);
+    case 'generator':
+      return new Generator(ctx);
+    case 'meter':
+      return new Meter(ctx);
+    case 'scope':
+      return new Scope(ctx);
     case 'diode':
     case 'zener':
     case 'led':

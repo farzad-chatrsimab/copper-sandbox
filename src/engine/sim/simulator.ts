@@ -9,6 +9,7 @@
  */
 import { createDevice, type Device, type DeviceEvent, type Strain } from '../devices';
 import { Stamp, type Alloc, type Readouts, type StepInfo } from '../devices/device';
+import type { Trace } from '../instruments';
 import type { Netlist } from '../netlist';
 import type { Diagnostic, Props } from '../types';
 import { LU } from './matrix';
@@ -20,6 +21,8 @@ export interface SimOptions {
   hmin?: number;
   /** Relative accuracy of each step (local truncation error). */
   lteRel?: number;
+  /** Simulated time between two frames on the display (s). */
+  pace?: number;
   /** State carried over from the simulator of an earlier version of the circuit. */
   carry?: Carry;
 }
@@ -73,6 +76,8 @@ export interface SimFrame {
   p: Float64Array;
   /** Readings by part id (temperatures, speeds, charge…). */
   readouts: Record<string, Readouts>;
+  /** What is on the screens of oscilloscopes, by part id. */
+  traces: Record<string, Trace>;
 }
 
 const H_RESTART = 1e-8;
@@ -106,7 +111,7 @@ export class Simulator {
   /** Problems the solver ran into (singular matrices…). */
   readonly solverDiagnostics: Diagnostic[] = [];
 
-  private readonly opts: Required<Omit<SimOptions, 'carry'>>;
+  private readonly opts: Required<Omit<SimOptions, 'carry' | 'pace'>>;
   private readonly kinds: Uint8Array;
   private readonly stamp: Stamp;
   private readonly lu: LU;
@@ -177,6 +182,7 @@ export class Simulator {
     this.accI = new Float64Array(netlist.legCount);
     this.accP = new Float64Array(netlist.parts.length);
     this.accV = new Float64Array(netlist.nets.length);
+    if (options.pace) this.pace(options.pace);
     if (options.carry) this.adopt(options.carry);
   }
 
@@ -506,6 +512,11 @@ export class Simulator {
     return ok;
   }
 
+  /** How much simulated time goes by between two frames on the display. */
+  pace(seconds: number): void {
+    for (const d of this.live) d.pace = seconds;
+  }
+
   /** A momentary input (pressing a button). */
   input(id: string, value: number): void {
     const i = this.netlist.partIndex.get(id);
@@ -590,16 +601,18 @@ export class Simulator {
       });
     }
     const readouts: Record<string, Readouts> = {};
-    this.devices.forEach((d, k) => {
-      if (!d) return;
+    const traces: Record<string, Trace> = {};
+    for (const d of this.live) {
       const r = d.read(this.x);
-      if (Object.keys(r).length) readouts[nl.parts[k]!.id] = r;
-    });
+      if (Object.keys(r).length) readouts[d.id] = r;
+      const trace = d.trace();
+      if (trace) traces[d.id] = trace;
+    }
     this.accI.fill(0);
     this.accP.fill(0);
     this.accV.fill(0);
     this.accT = 0;
-    return { t: this.t, v, vAvg, i, p, readouts };
+    return { t: this.t, v, vAvg, i, p, readouts, traces };
   }
 
   /** Take (and clear) what happened since last time. */

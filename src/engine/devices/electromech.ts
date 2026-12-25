@@ -1,6 +1,6 @@
 /**
- * Things that move: a DC motor (electrical and mechanical at once) and a relay (a coil, a
- * spring and a switch).
+ * Things that move: a DC motor (electrical and mechanical at once), a relay (a coil, a spring
+ * and a switch) and a speaker (a coil that shakes a cone).
  */
 import { MOTOR, RELAYS, type RelayModel } from '../parts/models';
 import type { Props } from '../types';
@@ -16,7 +16,8 @@ import {
   type Strain,
 } from './device';
 import { CapElement, IndElement, SAVED } from './elements';
-import { G_OPEN, R_CONTACT } from './passive';
+import { G_OPEN, R_CONTACT, Resistor } from './passive';
+import { Cycle } from './wear';
 
 /**
  * A permanent-magnet DC motor. Electrically: winding resistance in series with a
@@ -287,5 +288,37 @@ export class Relay extends Device {
 
   protected override readouts(x: Float64Array): Readouts {
     return { energized: this.energized ? 1 : 0, amps: x[this.coil.k] ?? 0 };
+  }
+}
+
+/** The most a small speaker is made for (W): as loud as it gets. */
+const LOUD = 0.5;
+
+/**
+ * A speaker: to the circuit it is just its 8 Ω coil. It listens to itself, so that the bench
+ * can sound the same note.
+ */
+export class Speaker extends Resistor {
+  private readonly cone = new Cycle();
+
+  override accept(x: Float64Array, info: StepInfo): boolean {
+    if (info.h > 0) this.cone.step(this.v(x, this.nodes[0]!) - this.v(x, this.nodes[1]!), info.h);
+    return super.accept(x, info);
+  }
+
+  protected override save(): number[] {
+    return this.cone.save();
+  }
+
+  protected override load(d: number[]): void {
+    if (d.length) this.cone.load(d);
+  }
+
+  /** The note it plays, and how loud (1 = as loud as it gets). A steady voltage makes no sound. */
+  protected override readouts(): Readouts {
+    const s = this.damage ? null : this.cone.signal();
+    if (!s?.hz) return { ...super.readouts(), hz: 0, loud: 0 };
+    const moving = Math.max(0, s.rms ** 2 - s.mean ** 2);
+    return { ...super.readouts(), hz: s.hz, loud: Math.min(1, Math.sqrt(moving / this.r / LOUD)) };
   }
 }

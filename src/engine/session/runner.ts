@@ -9,7 +9,8 @@
 import { cloneCircuit } from '../circuit';
 import { explainDamage, Monitor } from '../diagnose';
 import { compileNetlist, type Netlist } from '../netlist';
-import { Simulator, type SimSnapshot } from '../sim/simulator';
+import { PART_DEFS } from '../parts/defs';
+import { Simulator, type Carry, type SimSnapshot } from '../sim/simulator';
 import type { Circuit, Props } from '../types';
 import {
   SPEEDS,
@@ -36,9 +37,18 @@ export interface RunnerOptions {
 /** How far to look ahead (s) to see what a change does while paused. */
 const PEEK = 1e-4;
 
+/** Frames a second at most: how much simulated time one stands for depends on the speed. */
+const FRAMES = 30;
+
 interface Snap {
   time: number;
   snap: SimSnapshot;
+}
+
+/** A part's properties without those that only change how a reading is shown. */
+function electrical(type: string, props: Props): string {
+  const views = PART_DEFS[type]?.props.filter((p) => p.view).map((p) => p.key) ?? [];
+  return JSON.stringify(props, (key, value: unknown) => (views.includes(key) ? undefined : value));
 }
 
 export class Runner {
@@ -56,6 +66,8 @@ export class Runner {
   private cursor = -1;
   private sinceSnapshot = 0;
   private sinceFrame = 0;
+  /** The last picture sent of every oscilloscope. */
+  private pictures = new Map<string, number>();
   /** Buttons held down, so a rebuilt simulator has them held too. */
   private inputs = new Map<string, number>();
   /** Warns about parts being pushed too hard. */
@@ -133,13 +145,14 @@ export class Runner {
       case 'reset':
         if (!this.circuit) return;
         this.inputs.clear();
-        this.sim = new Simulator(compileNetlist(this.circuit));
+        this.sim = this.build(compileNetlist(this.circuit));
         this.forgetProblems();
         this.resetTimeline();
         this.frame(true);
         return;
       case 'speed':
         this.speed = Math.min(SPEEDS.at(-1)!, Math.max(SPEEDS[0]!, cmd.speed));
+        this.sim?.pace(this.speed / FRAMES);
         this.frame(false);
         return;
       case 'input':
@@ -157,6 +170,10 @@ export class Runner {
 
   // ---------------------------------------------------------------- circuit changes
 
+  private build(netlist: Netlist, carry?: Carry): Simulator {
+    return new Simulator(netlist, { pace: this.speed / FRAMES, ...(carry ? { carry } : {}) });
+  }
+
   /**
    * Take a new version of the circuit. Moving things around changes nothing electrical;
    * property tweaks are applied live; anything else rebuilds the simulator and carries the
@@ -172,7 +189,7 @@ export class Runner {
     const netlist = compileNetlist(this.circuit);
     if (!this.sim || fresh || !before) {
       this.inputs.clear();
-      this.sim = new Simulator(netlist);
+      this.sim = this.build(netlist);
       this.forgetProblems();
       this.resetTimeline();
       if (fresh) this.running = false;
@@ -184,7 +201,7 @@ export class Runner {
       let ok = true;
       for (const part of this.circuit.parts) {
         const prev = old.get(part.id);
-        if (!prev || JSON.stringify(prev.props) === JSON.stringify(part.props)) continue;
+        if (!prev || electrical(part.type, prev.props) === electrical(part.type, part.props)) continue;
         tweaked = true;
         const props = netlist.parts[netlist.partIndex.get(part.id) ?? -1]?.props ?? part.props;
         if (!this.sim.setProps(part.id, props)) ok = false;
@@ -197,8 +214,7 @@ export class Runner {
         return;
       }
     }
-    const carry = this.sim.carry();
-    this.sim = new Simulator(netlist, { carry });
+    this.sim = this.build(netlist, this.sim.carry());
     for (const [id, v] of this.inputs) this.sim.input(id, v);
     this.goal = this.sim.t;
     // Snapshots belong to the old circuit: the history starts again from here.
@@ -213,7 +229,7 @@ export class Runner {
     this.monitor.refresh();
     if (this.running) return;
     // Paused, nothing would show itself: let a copy run on for an instant and look at that.
-    const copy = new Simulator(netlist, { carry: sim.carry() });
+    const copy = this.build(netlist, sim.carry());
     for (const [id, v] of this.inputs) copy.input(id, v);
     copy.recheck();
     copy.run(PEEK);
@@ -406,6 +422,12 @@ export class Runner {
     const sim = this.sim;
     if (!sim) return;
     this.sinceFrame = 0;
-    this.emit({ type: 'frame', frame: sim.frame(), status: this.status(), full });
+    const frame = sim.frame();
+    // A picture that was sent already is still on the screen.
+    for (const [id, { seq }] of Object.entries(frame.traces)) {
+      if (!full && this.pictures.get(id) === seq) delete frame.traces[id];
+      this.pictures.set(id, seq);
+    }
+    this.emit({ type: 'frame', frame, status: this.status(), full });
   }
 }

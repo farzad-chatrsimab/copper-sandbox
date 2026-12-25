@@ -1,6 +1,6 @@
 /**
  * Resistive and reactive parts: resistors (and the things that are resistors at heart:
- * pots, light and temperature sensors, speakers), switches, fuses, light bulbs,
+ * pots, light and temperature sensors), switches, fuses, light bulbs,
  * capacitors and inductors.
  */
 import { BULBS, FUSES } from '../parts/models';

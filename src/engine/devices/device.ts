@@ -11,6 +11,7 @@
 import { damageOf, damageProps, type Damage } from '../parts/damage';
 import { heatLimit, heatSpec, ROOM } from '../parts/heat';
 import type { Moment } from '../sim/simulator';
+import type { Trace } from '../instruments';
 import type { Props } from '../types';
 import { Gauge, Thermal } from './wear';
 
@@ -183,6 +184,8 @@ export abstract class Device {
   protected emit: (e: DeviceEvent) => void;
   /** Linearised each iteration: needs Newton-Raphson. */
   nonlinear = false;
+  /** Simulated time between two frames on the display (s), for instruments that are looked at. */
+  pace = 1 / 30;
   /** How it is broken ('' while it works). */
   damage: Damage | '';
   /** How warm it is (null for parts that don't mind, or keep their own temperature). */
@@ -404,6 +407,11 @@ export abstract class Device {
   /** This model's own readings. */
   protected readouts(_x: Float64Array): Readouts {
     return {};
+  }
+
+  /** The picture on its screen, if it has one. */
+  trace(): Trace | null {
+    return null;
   }
 
   /** Every reading: the model's own, its temperature and its smoke. */

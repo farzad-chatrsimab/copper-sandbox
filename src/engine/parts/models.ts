@@ -566,3 +566,81 @@ export function chipModel(type: string, model?: unknown): ChipModel | null {
       return null;
   }
 }
+
+// ------------------------------------------------------------------ instruments
+
+/**
+ * The multimeter: an auto-ranging hobby meter with three jacks. Volts: more than 10 MΩ, and a
+ * diode test of under 2.7 V and 1.2 mA (Fluke 115/117 detailed specifications); continuity
+ * beeps under 20 Ω and stops over 250 Ω (Fluke 115C/117C manual); milliamps: 1.8 mV/mA (Fluke
+ * 87V detailed specifications) behind a 440 mA fuse (Fluke 17B+); 10 A jack: 37 mV/A (Fluke
+ * 115/117 extended specifications).
+ */
+export const METER = {
+  /** What it puts in the way while it measures volts (Ω). */
+  volts: 10e6,
+  /** The mA side: a shunt and its fuse (Ω), and what the fuse is made for (A). */
+  milli: 1.8,
+  fuse: 0.44,
+  /** The 10 A jack: a thick piece of wire, whatever the dial says (Ω). */
+  amps: 0.037,
+  /** The push behind ohms, diode test and continuity with nothing connected (V). */
+  test: 2.7,
+  /** The biggest diode voltage it shows (V). */
+  diode: 2,
+  /** Continuity: the beep starts below the one and stops above the other (Ω). */
+  beep: [20, 250],
+  /** The display counts up to this. */
+  counts: 6000,
+} as const;
+
+/** Ranges for measuring resistance: the highest reading, and the resistance behind the test voltage (Ω). */
+export const OHM_RANGES: readonly { max: number; inside: number }[] = [
+  { max: 600, inside: 2250 },
+  { max: 6e3, inside: 27e3 },
+  { max: 60e3, inside: 270e3 },
+  { max: 600e3, inside: 2.7e6 },
+  { max: 6e6, inside: 27e6 },
+  { max: 40e6, inside: 27e6 },
+];
+
+/** What the dial of the multimeter can be turned to, in the order it goes round. */
+export const DIALS = [
+  { key: 'off', name: 'Off', mark: 'OFF' },
+  { key: 'vdc', name: 'V⎓ volts, steady', mark: 'V=' },
+  { key: 'vac', name: 'V~ volts, alternating', mark: 'V~' },
+  { key: 'ohm', name: 'Ω resistance', mark: 'Ω' },
+  { key: 'diode', name: 'Diode test', mark: '▶|' },
+  { key: 'beep', name: 'Continuity (beeps)', mark: '•))' },
+  { key: 'ma', name: 'mA⎓ small currents', mark: 'mA' },
+  { key: 'a', name: '10 A⎓ big currents', mark: '10A' },
+] as const;
+
+export type Dial = (typeof DIALS)[number]['key'];
+
+/**
+ * The function generator: 20 V from peak to peak into nothing much, never past ±10 V, from
+ * behind 50 Ω (Siglent SDG1000X data sheet).
+ */
+export const GENERATOR = { ohms: 50, peak: 10, vpp: 20, hzMin: 0.01, hzMax: 1e6 } as const;
+
+/**
+ * The oscilloscope: a screen of 12 × 8 divisions, and 1 MΩ at each input (that figure is from
+ * the Rigol DS1000Z data sheet). The 15 pF beside it is left out: it only shows with fast
+ * edges behind a big resistance.
+ */
+export const SCOPE = {
+  ohms: 1e6,
+  across: 12,
+  down: 8,
+  /** Divisions shown from before the trigger. */
+  before: 2,
+  /** Columns recorded per division. */
+  columns: 40,
+  /** What a division can stand for (s, V). */
+  times: [
+    1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5,
+    1,
+  ],
+  volts: [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10],
+} as const;

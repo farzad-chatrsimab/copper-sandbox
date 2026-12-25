@@ -35,6 +35,7 @@ import {
   solar,
 } from './chips';
 import { f, hot, outlook, resistorAt, share, type Explain, type Explanation } from './common';
+import { generatorLoaded, meterFuse, meterLive, THROUGH } from './instruments';
 import { busiest, followCurrent, inSeries, sideBySide } from './trace';
 import { EXTRA, type Change, type Harm } from './whatif';
 import { A, V, W, an, list, named, ohm, rating, ratingFor } from './words';
@@ -838,23 +839,37 @@ const relayWeak: Explain = (c) => {
 
 // ------------------------------------------------------------------ power
 
-/** Parts that carry current without holding it back. */
-const THROUGH = ['switch', 'slide', 'button', 'tilt', 'reed', 'fuse', 'battery', 'supply', 'solar'];
-
 /** Who the current went through, apart from switches and the like. */
-function culprits(c: Case): { path: CompiledPart[]; shorts: CompiledPart[] } {
+function culprits(c: Case): {
+  path: CompiledPart[];
+  shorts: CompiledPart[];
+  meter: CompiledPart | undefined;
+} {
   const { netlist, moment } = c.scene;
   const round = followCurrent(netlist, moment.amps, c.part);
   const melted = netlist.parts.filter((p) => damageOf(p.type, p.props) === 'short');
   const inPath = melted.filter((p) => round.includes(p));
   return {
-    path: round.filter((p) => !THROUGH.includes(p.type)),
+    path: round.filter((p) => !THROUGH.has(p.type)),
+    meter: round.find((p) => p.type === 'meter'),
     // Two that melted side by side share the current: replacing one is no use.
     shorts: melted.filter((p) => inPath.some((q) => q === p || sideBySide(moment.amps, p, q))),
   };
 }
 
 const names = (parts: CompiledPart[]): string => list(parts.map((p) => p.label));
+
+/** What to say when nothing holds the current back: there is a shortcut, or a meter that is one. */
+const shortcut = (meter: CompiledPart | undefined): { why: string; fix: string } =>
+  meter
+    ? {
+        why: `It goes straight through ${meter.label}. To measure a current a multimeter lets everything through, so it is no more than a piece of wire here: that is a short circuit.`,
+        fix: `Put ${meter.label} in line with a part instead of across the power. To measure volts, use its VΩmA jack and turn the dial to volts.`,
+      }
+    : {
+        why: 'Nothing but wire is in the way of the current: that is a short circuit.',
+        fix: 'Find the shortcut and put a part in the way.',
+      };
 
 /** "D1 is broken inside and lets the current straight through". */
 const melted = (parts: CompiledPart[]): string =>
@@ -1009,7 +1024,7 @@ const fuse: Explain = (c) => {
 const overloaded: Explain = (c) => {
   // A plain short across the battery has its own, clearer message (see ../netlist).
   if (c.part.legs[0]!.net === c.part.legs[1]!.net) return null;
-  const { path, shorts } = culprits(c);
+  const { path, shorts, meter } = culprits(c);
   const minutes = f(c, 'minutes');
   const last =
     minutes < 90 ? `${Math.max(1, Math.round(minutes))} minutes` : `${Math.round(minutes / 60)} hours`;
@@ -1025,7 +1040,7 @@ const overloaded: Explain = (c) => {
       return { changes: rest.map((p) => ({ part: p.id })), label, words: label };
     });
   const why = !path.length
-    ? 'Nothing but wire is in the way of the current: that is a short circuit.'
+    ? shortcut(meter).why
     : !shorts.length
       ? `Most of it goes through ${list(path.map(named))}, which hardly ${many ? 'hold' : 'holds'} it back.`
       : `${melted(shorts)}${next ? `, and ${sameWay(shorts)}. ${next.detail}` : '.'}`;
@@ -1040,7 +1055,7 @@ const overloaded: Explain = (c) => {
       `${A(f(c, 'amps'))} is rushing out of it. A battery resists current a little itself (${ohm(Number(f(c, 'ohms').toPrecision(2)))} here), ` +
       `so more than half of its ${V(f(c, 'emf'))} is lost inside it as heat, and it will be flat in ${last}. ${why}`,
     ...(!path.length
-      ? { fix: 'Find the shortcut and put a part in the way.' }
+      ? { fix: shortcut(meter).fix }
       : !shorts.length
         ? { fix: 'Put more resistance in the way.' }
         : next
@@ -1056,19 +1071,19 @@ const limiting: Explain = (c) => {
   // A plain short across it has its own message (see ../netlist).
   if (c.part.legs[0]!.net === c.part.legs[1]!.net) return null;
   const limit = f(c, 'limit');
-  const { path, shorts } = culprits(c);
+  const { path, shorts, meter } = culprits(c);
   const told = {
     severity: 'info' as const,
     title: `${c.name} is holding the current back`,
     detail:
       `The circuit wants more than the ${A(limit)} it is set to, so it only gives ${V(f(c, 'volts'))} instead of ${V(f(c, 'set'))}. ` +
       (!path.length
-        ? 'Nothing but wire is in the way of the current: that is a short circuit.'
+        ? shortcut(meter).why
         : shorts.length
           ? `${melted(shorts)}.`
           : `Most of it goes through ${list(path.map(named))}.`),
   };
-  if (!path.length) return { ...told, fix: 'Find the shortcut and put a part in the way.' };
+  if (!path.length) return { ...told, fix: shortcut(meter).fix };
   if (shorts.length)
     return {
       ...told,
@@ -1180,6 +1195,9 @@ const BY_CODE: Record<string, Explain> = {
   'lights-backwards': lightsBackwards,
   'regulator-starved': regulatorStarved,
   'regulator-hot': regulatorHot,
+  'meter-fuse': meterFuse,
+  'meter-live': meterLive,
+  'generator-loaded': generatorLoaded,
 };
 
 /**

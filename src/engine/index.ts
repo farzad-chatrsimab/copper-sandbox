@@ -28,5 +28,6 @@ export type { DeviceEvent } from './devices';
 export { damageOf, damageProps, damageText } from './parts/damage';
 export type { Damage } from './parts/damage';
 export { ROOM } from './parts/heat';
+export * from './instruments';
 export { applyChange, mended, turnedRound } from './diagnose';
 export * from './session/protocol';

@@ -1,7 +1,7 @@
 /**
  * What can break, and what is left behind. A broken part carries a mark in its properties
- * (`dead`, or `blown` for a fuse), so damage is saved, shared, undone and drawn like
- * anything else about the part. Replacing it just clears the mark.
+ * (`dead`, or `blown` for a fuse and a multimeter with one inside), so damage is saved,
+ * shared, undone and drawn like anything else about the part. Replacing it just clears the mark.
  */
 import type { Props } from '../types';
 
@@ -17,25 +17,29 @@ export type Damage =
 
 const DAMAGES: ReadonlySet<string> = new Set<Damage>(['burnt', 'short', 'popped', 'gate']);
 
+/** Parts that only lose a fuse: a wire that melted. */
+const FUSED: ReadonlySet<string> = new Set(['fuse', 'meter']);
+
 /** Parts with several lights in them: `lost` says which ones have burned out (a bit for each). */
 const SEVERAL: ReadonlySet<string> = new Set(['rgb', 'display']);
 
 /** How a part with these properties is broken ('' while it works). */
 export function damageOf(type: string, props: Props): Damage | '' {
-  if (type === 'fuse') return props.blown === true ? 'burnt' : '';
+  if (FUSED.has(type)) return props.blown === true ? 'burnt' : '';
   const d = props.dead;
   return typeof d === 'string' && DAMAGES.has(d) ? (d as Damage) : '';
 }
 
 /** The properties that mark a part as broken in this way, or ('') as good as new. */
 export function damageProps(type: string, damage: Damage | ''): Props {
-  if (type === 'fuse') return { blown: damage !== '' };
+  if (FUSED.has(type)) return { blown: damage !== '' };
   return SEVERAL.has(type) && !damage ? { dead: '', lost: 0 } : { dead: damage };
 }
 
 /** What a broken part looks like and does now, in a few words. */
 export function damageText(type: string, damage: Damage): string {
   if (SEVERAL.has(type)) return 'Some of its lights have burned out and stay dark.';
+  if (type === 'meter') return 'It can no longer measure milliamps. Everything else on it still works.';
   if (type === 'reed') return 'Its contacts have welded together: it stays on, magnet or not.';
   switch (damage) {
     case 'short':

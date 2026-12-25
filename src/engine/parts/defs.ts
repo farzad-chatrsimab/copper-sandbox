@@ -7,26 +7,32 @@
  * is always leg 0, so a part snaps by its first leg.
  */
 import type { PropValue, Props } from '../types';
+import { formatSI } from '../units';
 import {
   BATTERIES,
   BJTS,
   BULBS,
+  DIALS,
   DIODES,
   FULL_SUN,
   FUSES,
+  GENERATOR,
   LEDS,
   MOSFETS,
   REGULATORS,
   RELAYS,
+  SCOPE,
   SUPPLY,
   ZENER_VOLTAGES,
 } from './models';
 
-export type Category = 'board' | 'power' | 'passive' | 'switch' | 'semi' | 'chip' | 'output' | 'sensor';
+export type Category =
+  'board' | 'power' | 'instrument' | 'passive' | 'switch' | 'semi' | 'chip' | 'output' | 'sensor';
 
 export const CATEGORIES: { id: Category; name: string }[] = [
   { id: 'board', name: 'Boards' },
   { id: 'power', name: 'Power' },
+  { id: 'instrument', name: 'Instruments' },
   { id: 'passive', name: 'Resistors and friends' },
   { id: 'switch', name: 'Switches' },
   { id: 'semi', name: 'Diodes and transistors' },
@@ -70,6 +76,8 @@ export interface PropSpec {
   live?: boolean;
   /** Not shown in the inspector (damage, test-only knobs). */
   hidden?: boolean;
+  /** Only changes how a reading is shown: nothing electrical, so the past still holds. */
+  view?: boolean;
   hint?: string;
 }
 
@@ -382,6 +390,214 @@ const PARTS: PartDef[] = [
     legs: fixed([{ name: 'g', label: 'Ground', dx: 0, dy: 0 }]),
     props: [],
     body: fixed({ x: -1, y: -0.2, w: 2, h: 1.8 }),
+  },
+
+  // ---------------------------------------------------------------- instruments
+  {
+    type: 'meter',
+    name: 'Multimeter',
+    category: 'instrument',
+    blurb: 'Measures volts, ohms and amps. Turn its dial to the right one first: it minds.',
+    prefix: 'DMM',
+    legs: fixed([
+      { name: 'v', label: 'Red lead (VΩmA)', dx: 0, dy: 0, optional: true },
+      { name: 'com', label: 'Black lead (COM)', dx: -2, dy: 0 },
+      { name: 'a', label: '10 A jack', dx: -4, dy: 0, optional: true },
+    ]),
+    props: [
+      {
+        key: 'dial',
+        label: 'Dial',
+        kind: 'choice',
+        default: 'vdc',
+        choices: DIALS.map((d) => ({ value: d.key, label: d.name })),
+        live: true,
+        hint: 'Volts and ohms: put the leads on both sides of a part. Amps: put the meter in the way, so the current goes through it.',
+      },
+      { key: 'blown', label: 'Fuse blown', kind: 'bool', default: false, hidden: true },
+    ],
+    body: fixed({ x: -5.2, y: -11.6, w: 6.4, h: 12.2 }),
+  },
+  {
+    type: 'scope',
+    name: 'Oscilloscope',
+    category: 'instrument',
+    blurb: 'Draws voltages as they change in time: what is too quick to see, held still on a screen.',
+    prefix: 'OSC',
+    legs: fixed([
+      { name: '1', label: 'Channel 1', dx: 0, dy: 0 },
+      { name: '2', label: 'Channel 2', dx: 2, dy: 0, optional: true },
+      { name: 'gnd', label: 'Ground clip (0 V)', dx: 4, dy: 0 },
+    ]),
+    props: [
+      {
+        key: 'time',
+        label: 'Time per square',
+        kind: 'choice',
+        default: 0.1,
+        choices: SCOPE.times.map((t) => ({ value: t, label: formatSI(t, 's') })),
+        live: true,
+      },
+      ...[1, 2].flatMap((n): PropSpec[] => [
+        {
+          key: `volts${n}`,
+          label: `Channel ${n}: volts per square`,
+          kind: 'choice',
+          default: 2,
+          choices: SCOPE.volts.map((v) => ({ value: v, label: formatSI(v, 'V') })),
+          live: true,
+          view: true,
+        },
+        {
+          key: `zero${n}`,
+          label: `Channel ${n}: where 0 V is`,
+          kind: 'number',
+          default: n === 1 ? -2 : -3,
+          min: -4,
+          max: 4,
+          live: true,
+          view: true,
+          hint: 'Squares above the middle of the screen.',
+        },
+      ]),
+      {
+        key: 'source',
+        label: 'Trigger on',
+        kind: 'choice',
+        default: '1',
+        choices: choices([
+          ['1', 'Channel 1'],
+          ['2', 'Channel 2'],
+        ]),
+        live: true,
+      },
+      {
+        key: 'level',
+        label: 'Trigger level',
+        kind: 'number',
+        default: 1,
+        min: -50,
+        max: 50,
+        unit: 'V',
+        live: true,
+        hint: 'A new picture starts each time the voltage passes this, so a repeating signal stands still.',
+      },
+      {
+        key: 'slope',
+        label: 'Trigger going',
+        kind: 'choice',
+        default: 'up',
+        choices: choices([
+          ['up', 'Up ↑'],
+          ['down', 'Down ↓'],
+        ]),
+        live: true,
+      },
+      {
+        key: 'mode',
+        label: 'Without a trigger',
+        kind: 'choice',
+        default: 'auto',
+        choices: choices([
+          ['auto', 'Draw anyway (auto)'],
+          ['normal', 'Wait for one (normal)'],
+        ]),
+        live: true,
+      },
+    ],
+    body: fixed({ x: -4.4, y: -11.4, w: 12.8, h: 12 }),
+  },
+  {
+    type: 'generator',
+    name: 'Function generator',
+    category: 'instrument',
+    blurb: 'Makes a voltage that keeps going up and down: a wave, a square, a triangle or a ramp.',
+    prefix: 'FG',
+    refLeg: '-',
+    legs: fixed([
+      { name: '+', label: 'Output', dx: 0, dy: 0 },
+      { name: '-', label: 'Ground (0 V)', dx: 0, dy: 3 },
+    ]),
+    props: [
+      {
+        key: 'wave',
+        label: 'Shape',
+        kind: 'choice',
+        default: 'sine',
+        choices: choices([
+          ['sine', 'Sine wave'],
+          ['square', 'Square wave'],
+          ['triangle', 'Triangle'],
+          ['ramp', 'Ramp (sawtooth)'],
+        ]),
+        live: true,
+      },
+      {
+        key: 'hz',
+        label: 'Frequency',
+        kind: 'number',
+        default: 1,
+        min: GENERATOR.hzMin,
+        max: GENERATOR.hzMax,
+        unit: 'Hz',
+        live: true,
+        hint: 'How many times a second it comes round.',
+      },
+      {
+        key: 'vpp',
+        label: 'Bottom to top',
+        kind: 'number',
+        default: 6,
+        min: 0,
+        max: GENERATOR.vpp,
+        unit: 'V',
+        live: true,
+        hint: 'Its peak-to-peak voltage, with nothing connected.',
+      },
+      {
+        key: 'offset',
+        label: 'Middle (offset)',
+        kind: 'number',
+        default: 0,
+        min: -GENERATOR.peak,
+        max: GENERATOR.peak,
+        unit: 'V',
+        live: true,
+        hint: 'Moves the whole wave up or down. It never goes past 10 V either way.',
+      },
+      {
+        key: 'duty',
+        label: 'Time spent high',
+        kind: 'number',
+        default: 0.5,
+        min: 0.01,
+        max: 0.99,
+        unit: '%',
+        live: true,
+        hint: 'For the square wave only (its duty cycle).',
+      },
+    ],
+    body: fixed({ x: -10.6, y: -2, w: 11.2, h: 7 }),
+  },
+  {
+    type: 'flag',
+    name: 'Voltage flag',
+    category: 'instrument',
+    blurb: 'Stick it on any point to see the voltage there. It takes no current at all.',
+    prefix: 'TP',
+    legs: fixed([{ name: 'p', label: 'Tip', dx: 0, dy: 0 }]),
+    props: [],
+    body: fixed({ x: -0.4, y: -3, w: 5, h: 3.4 }),
+  },
+  {
+    type: 'clamp',
+    name: 'Current clamp',
+    category: 'instrument',
+    blurb: 'Put its jaws over a wire to see the current in it, without cutting anything.',
+    prefix: 'CT',
+    legs: fixed([]),
+    props: [],
+    body: fixed({ x: -0.8, y: -3.6, w: 5.4, h: 4.4 }),
   },
 
   // ---------------------------------------------------------------- passive
