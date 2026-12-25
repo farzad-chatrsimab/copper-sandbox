@@ -138,6 +138,17 @@ inductors have winding resistance and a little capacitance between turns, which 
 flyback spike; the load on a motor's shaft is a brake, so it can stall the motor but never
 drive it.
 
+Chips (`devices/chips.ts`) are modelled from the outside: what goes in and comes out at their
+legs, not the transistors within. An output is a voltage behind a `Limiter`, a voltage drop in
+straight pieces that is small up to the chip's current limit and steep past it, and the current
+it gives really comes out of the chip's + supply leg (or goes into its − one). So the currents
+into a chip always add up, and the heat in it is simply what goes in minus what comes out. The
+op-amp is a leaky integrator with a slew rate, solved implicitly, so feedback circuits settle
+(or oscillate) the way they do on a real bench. The 555 switches between steps, and it asks for
+shorter ones as its capacitor nears a threshold, so it switches on time. The
+bench supply and the phototransistor use the same `Limiter`; the solar panel is a current made by
+light in parallel with its own junctions.
+
 `sim/currents.ts` spreads leg currents along a net's metal (unit resistance per segment:
 exact along chains, sensible around loops), for drawing current flow in any view.
 
@@ -157,6 +168,9 @@ reports what happened as a code with numbers (`led-burnt`, 1.2 A), never as word
 An LED or a MOSFET in backwards does no harm at first, it just doesn't do its job. It is only
 called a mistake if it hasn't carried current the right way since it was wired up, and wiring
 it up differently starts that over.
+
+A part with several lights in it (an RGB LED, a 7-segment display) loses them one at a time, each
+with a heat of its own; `lost` has a bit for every one that is gone.
 
 What is broken is a property of the part (`dead: 'burnt' | 'short' | 'popped' | 'gate'`, or
 `blown` for a fuse; see `parts/damage.ts`), so damage is saved, shared and drawn like anything

@@ -29,8 +29,9 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 ## Features
 
 - **A real workbench.** Breadboards with their hidden metal strips, jumper wires, batteries, a bench power supply
-  and a drawer of parts: resistors with real colour bands, capacitors, inductors, diodes, LEDs, transistors,
-  MOSFETs, relays, bulbs, buzzers, speakers, motors and fuses.
+  with a current limit, a solar panel, and a drawer of parts: resistors with real colour bands, capacitors,
+  inductors, diodes, LEDs, transistors, MOSFETs, relays, bulbs, buzzers, speakers, motors and fuses, 7-segment
+  displays, light and temperature sensors, and chips: a 555 timer, an op-amp and voltage regulators.
 - **A real analog simulator.** Modified nodal analysis with a DC operating point and transient simulation,
   Newton-Raphson for diodes, LEDs and transistors, and companion models for capacitors and inductors. The circuit
   that runs is exactly the one you built.
@@ -123,7 +124,8 @@ If you fork the project under a different repository name, change `base` in `vit
 - [x] Phase 3: workbench editor (breadboards, parts drawer, wiring, inspector, undo/redo, save/share)
 - [x] Phase 4: power on (live simulation, current flow, voltage colours, interaction, rewind)
 - [x] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)
-- [ ] Phase 6: instruments and chips (multimeter, oscilloscope, probes, function generator, 555, op-amp, regulator)
+- [ ] Phase 6: instruments and chips (done: bench supply, 555, op-amp, regulators; to do: multimeter, oscilloscope,
+      probes, function generator)
 - [ ] Phase 7: views (schematic, charges, part close-ups)
 - [ ] Phase 8: learning layers and polish (Field Guide, scenarios, challenges, narration, discoveries)
 
