@@ -67,6 +67,7 @@ export function flip(part: PartInstance, label: string, knob: string | null): st
         : `Nothing comes in at ${label}: clip channel 1 and its ground clip onto the circuit.`;
     }
     case 'generator':
+      if (knob === 'vpp') return `Scroll over this knob to set how high the wave of ${label} is.`;
       if (knob) set({ wave: knob });
       return `${label} makes a ${knob ?? String(part.props.wave)} wave.`;
     case 'switch': {

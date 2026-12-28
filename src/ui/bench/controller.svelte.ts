@@ -67,7 +67,7 @@ import {
   type MoveSet,
 } from './edits';
 import { flip, HANDS_ON, HANDS_ON_HINT, turn, turnTo } from './hands';
-import { dialAt, generatorKnobAt, scopeKnobAt } from './instruments';
+import { knobAt } from './instruments';
 import { emptyOverlay, minimapFrame, minimapNeeded, minimapRect, type Overlay, type Tone } from './render';
 import { around, describePoint, type Pick, type Scene } from './scene';
 import { wireColorName } from './sprites';
@@ -129,20 +129,6 @@ const BENCH_HINT: Record<string, string> = {
   scope: 'Scroll over it for more or less time per square, or over a knob. Its Auto button finds the signal.',
   generator: 'Scroll over it to make it faster or slower; its small knob sets how high the wave is.',
 };
-
-/** The knob, button or dial setting of an instrument at a point on the bench. */
-function knobAt(part: PartInstance | undefined, w: XY): string | null {
-  switch (part?.type) {
-    case 'meter':
-      return dialAt(part, w.x, w.y);
-    case 'scope':
-      return scopeKnobAt(part, w.x, w.y);
-    case 'generator':
-      return generatorKnobAt(part, w.x, w.y);
-    default:
-      return null;
-  }
-}
 
 interface PointerInfo {
   x: number;

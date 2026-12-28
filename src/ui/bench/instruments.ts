@@ -271,6 +271,20 @@ export function generatorKnobAt(part: PartInstance, wx: number, wy: number): str
   return null;
 }
 
+/** The knob, button or dial setting of any instrument at a point on the bench. */
+export function knobAt(part: PartInstance | undefined, w: { x: number; y: number }): string | null {
+  switch (part?.type) {
+    case 'meter':
+      return dialAt(part, w.x, w.y);
+    case 'scope':
+      return scopeKnobAt(part, w.x, w.y);
+    case 'generator':
+      return generatorKnobAt(part, w.x, w.y);
+    default:
+      return null;
+  }
+}
+
 /** Where on its little screen a function generator is in its round (art pixels). */
 export const waveSpot = (props: Props, phase: number): [number, number] => {
   const i = Math.round(phase * (WAVE.w - 1));
