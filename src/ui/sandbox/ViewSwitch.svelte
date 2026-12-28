@@ -28,6 +28,7 @@
       class="btn btn-sm"
       class:on={view === v.id}
       aria-pressed={view === v.id}
+      aria-label={v.name}
       title="{v.title} ({i + 1})"
       onclick={() => (sfx.play('select'), onview(v.id))}
     >
@@ -67,7 +68,7 @@
     --btn-bg: var(--ui-accent);
     color: var(--c0);
   }
-  @media (max-width: 600px) {
+  @media (max-width: 600px), (max-height: 499.98px) {
     .name {
       display: none;
     }

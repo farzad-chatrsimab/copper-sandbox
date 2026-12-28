@@ -193,4 +193,9 @@
     font-weight: normal;
     color: var(--ui-text);
   }
+  @container (max-height: 260px) {
+    .legend {
+      display: none;
+    }
+  }
 </style>

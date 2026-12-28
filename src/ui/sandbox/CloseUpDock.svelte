@@ -172,10 +172,11 @@
 
 <style>
   .dock {
-    flex: none;
+    flex: 0 1 auto;
     display: flex;
     gap: 14px;
-    height: min(max(46%, 220px), 64%, 420px);
+    height: min(max(52%, 220px), 420px);
+    min-height: 0;
     padding: 8px;
     background: var(--ui-panel);
     border-top: 2px solid var(--c0);
@@ -242,6 +243,18 @@
     flex-direction: column;
     gap: 8px;
     height: auto;
-    max-height: 58%;
+    max-height: 68%;
+  }
+  /* A phone on its side has no room for more than this. */
+  @media (max-height: 499.98px) {
+    .dock,
+    .dock.below {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      height: auto;
+      max-height: none;
+      border-top: 0;
+    }
   }
 </style>

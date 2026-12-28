@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { sfx } from '../../audio/sfx';
   import { emptyBench, firstCircuit } from '../../circuits/starters';
   import { findChallenge } from '../../content/challenges';
@@ -41,17 +42,32 @@
   import Topbar from './Topbar.svelte';
   import ViewSwitch, { VIEWS, type View } from './ViewSwitch.svelte';
 
-  const NARROW = 900;
-  const narrow = () => typeof window !== 'undefined' && window.innerWidth < NARROW;
+  // How much room there is. (The styles at the end go by the very same limits.)
+  const narrow = new MediaQuery('max-width: 899.98px');
+  const flat = new MediaQuery('max-height: 499.98px');
   let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
-  const small = $derived(windowWidth < NARROW);
   let windowHeight = $state(typeof window === 'undefined' ? 800 : window.innerHeight);
-  /** A phone, upright or on its side. */
-  const tiny = $derived(windowWidth < 600 || windowHeight < 500);
+  /** The side panels float over the bench. */
+  const small = $derived(narrow.current);
+  /** A phone on its side: what is shown below the view elsewhere covers it here. */
+  const low = $derived(flat.current);
+  /** The things to try have a column of their own, not just a strip above the view. */
+  const beside = $derived(!small || (low && windowWidth > 640));
 
   let focusToken = $state(0);
-  let drawerOpen = $state(!narrow());
-  let inspectorOpen = $state(!narrow());
+  let drawerOpen = $state(!narrow.current);
+  let inspectorOpen = $state(!narrow.current);
+  /** Which of them were open when the window got small (when a tablet was turned, say). */
+  let before: { drawer: boolean; inspector: boolean } | null = null;
+  let wasSmall = narrow.current;
+  $effect(() => {
+    if (small === wasSmall) return;
+    wasSmall = small;
+    // They would cover the bench now. They come back when there is room for them again.
+    if (small) before = untrack(() => ({ drawer: drawerOpen, inspector: inspectorOpen }));
+    drawerOpen = !small && (before?.drawer ?? true);
+    inspectorOpen = !small && (before?.inspector ?? true);
+  });
   let dialog = $state<'circuits' | 'share' | null>(null);
   // Whatever links to the Field Guide from here opens it over the bench.
   setReader((id) => {
@@ -79,10 +95,25 @@
     sfx.play('click');
   }
 
-  /** On a small screen the inspector would cover what was just opened from it. */
+  /** On a small screen the inspector would cover what was just opened, and a lesson takes its room. */
   function clearView(): void {
-    if (narrow()) inspectorOpen = false;
+    if (small) inspectorOpen = false;
+    if (!beside || windowWidth < 820) lesson.open = false;
   }
+
+  /** The other way round. */
+  function unfoldLesson(): void {
+    lesson.open = true;
+    if (!beside) inside = bigScope = null;
+    else if (small) drawerOpen = false;
+    sfx.play('click');
+  }
+
+  /** Something is open below the view. (The part may be gone by now.) */
+  const docked = $derived.by((): boolean => {
+    void doc.version;
+    return doc.circuit.parts.some((p) => p.id === inside || p.id === bigScope);
+  });
 
   /** The selected part, if there is something to see inside it. */
   const opened = $derived.by((): string | null => {
@@ -130,6 +161,9 @@
   // ------------------------------------------------------------ what goes on, and what there is to see
 
   const narration = $derived(settings.data.narration);
+  let centerWidth = $state(0);
+  /** Where there is little room, a close-up tells its own story. */
+  const stripShown = $derived(narration && !(docked && (centerWidth < 540 || windowHeight < 640)));
   let stripHeight = $state(0);
 
   // One look at the bench for every picture that the simulation sends.
@@ -162,7 +196,7 @@
 
   function openInspector(): void {
     inspectorOpen = true;
-    if (narrow()) drawerOpen = false;
+    if (small) drawerOpen = false;
     focusToken++;
   }
 
@@ -186,7 +220,7 @@
     doc.load(bench.circuit, bench.savedId, bench.edited);
     // The things to try need the room more than the drawer does. A challenge needs both.
     if (bench.lesson?.kind === 'scenario') drawerOpen = false;
-    else if (bench.lesson && !narrow()) drawerOpen = true;
+    else if (bench.lesson && !small) drawerOpen = true;
     void flush();
   }
 
@@ -320,11 +354,6 @@
     };
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', hide);
-    const resize = () => {
-      // On small screens the side panels float over the bench, so keep at most one open.
-      if (narrow() && drawerOpen && inspectorOpen) inspectorOpen = false;
-    };
-    window.addEventListener('resize', resize);
     return () => {
       sim.onbreak.delete(broke);
       sim.stop();
@@ -334,7 +363,6 @@
       ctl.cancel();
       document.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pagehide', hide);
-      window.removeEventListener('resize', resize);
     };
   });
 
@@ -455,18 +483,20 @@
 
   /** A part was taken from the drawer: it can only be put down on the bench. */
   function picked(): void {
-    if (narrow()) drawerOpen = false;
+    if (small) drawerOpen = false;
     if (!benchShown) look('bench');
   }
 
   function toggleDrawer(): void {
     drawerOpen = !drawerOpen;
-    if (drawerOpen && narrow()) inspectorOpen = false;
+    if (!drawerOpen || !small) return;
+    inspectorOpen = false;
+    if (beside) lesson.open = false;
   }
 
   function toggleInspector(): void {
     inspectorOpen = !inspectorOpen;
-    if (inspectorOpen && narrow()) drawerOpen = false;
+    if (inspectorOpen && small) drawerOpen = false;
   }
 
   const lessonShown = $derived(lesson.open && !!lesson.current);
@@ -496,7 +526,7 @@
 {/snippet}
 
 <!-- (The messages leave the narrator's words free.) -->
-<div class="sandbox" style:--toasts-bottom={narration ? `${76 + stripHeight}px` : null}>
+<div class="sandbox" style:--toasts-bottom={stripShown ? `${76 + stripHeight}px` : null}>
   <Topbar
     controller={ctl}
     view={active}
@@ -524,55 +554,57 @@
   {/if}
 
   <div class="main">
-    {#if drawerOpen || (lessonShown && !small)}
-      <div class="side left" class:wide={lessonShown && !small}>
-        {#if lessonShown && !small}{@render lessonPanel(false)}{/if}
+    {#if drawerOpen || (lessonShown && beside)}
+      <div class="side left" class:wide={lessonShown && beside}>
+        {#if lessonShown && beside}{@render lessonPanel(false)}{/if}
         {#if drawerOpen}<Drawer controller={ctl} onpick={picked} />{/if}
       </div>
     {/if}
-    <div class="center">
+    <div class="center" bind:clientWidth={centerWidth}>
       <RunBar />
-      {#if lessonShown && small}{@render lessonPanel(true)}{/if}
-      <div class="stage">
-        {#if benchShown}
-          <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
+      {#if lessonShown && !beside}{@render lessonPanel(true)}{/if}
+      <div class="work">
+        <div class="stage">
+          {#if benchShown}
+            <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
+          {/if}
+          {#if view === 'schematic'}
+            <div class="pane" onfocusin={() => (pane = 'diagram')}>
+              <SchematicView controller={drawings.schematic} />
+            </div>
+          {:else if view === 'charges'}
+            <div class="pane" onfocusin={() => (pane = 'diagram')}>
+              <ChargesView controller={drawings.charges} />
+            </div>
+          {/if}
+          <ViewSwitch {view} onview={look} />
+          {#if lesson.current && !lesson.open}
+            <div class="lesson">
+              <button class="btn btn-sm" onclick={unfoldLesson}>
+                <Icon name={onChallenge ? 'flag' : 'layers'} size={16} />
+                {onChallenge ? 'The challenge' : 'Things to try'}
+              </button>
+              <button
+                class="btn btn-sm btn-icon"
+                aria-label="Done with the {onChallenge ? 'challenge' : 'things to try'}"
+                title="Done with it"
+                onclick={endLesson}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          {/if}
+        </div>
+        {#if stripShown}
+          <Narration onfocus={focusOn} bind:height={stripHeight} />
         {/if}
-        {#if view === 'schematic'}
-          <div class="pane" onfocusin={() => (pane = 'diagram')}>
-            <SchematicView controller={drawings.schematic} />
-          </div>
-        {:else if view === 'charges'}
-          <div class="pane" onfocusin={() => (pane = 'diagram')}>
-            <ChargesView controller={drawings.charges} />
-          </div>
+        {#if bigScope}
+          <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
         {/if}
-        <ViewSwitch {view} onview={look} />
-        {#if lesson.current && !lesson.open}
-          <div class="lesson">
-            <button class="btn btn-sm" onclick={() => ((lesson.open = true), sfx.play('click'))}>
-              <Icon name={onChallenge ? 'flag' : 'layers'} size={16} />
-              {onChallenge ? 'The challenge' : 'Things to try'}
-            </button>
-            <button
-              class="btn btn-sm btn-icon"
-              aria-label="Done with the {onChallenge ? 'challenge' : 'things to try'}"
-              title="Done with it"
-              onclick={endLesson}
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </div>
+        {#if inside}
+          <CloseUpDock id={inside} onclose={() => lookInside(null)} />
         {/if}
       </div>
-      {#if narration}
-        <Narration onfocus={focusOn} bind:height={stripHeight} />
-      {/if}
-      {#if bigScope}
-        <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
-      {/if}
-      {#if inside}
-        <CloseUpDock id={inside} onclose={() => lookInside(null)} />
-      {/if}
       <div class="checks">
         <ProblemsPanel controller={ctl} onfocus={focusOn} />
         <button
@@ -626,7 +658,7 @@
   <ReaderDialog />
   <Toasts>
     {#if story.shown}
-      {#key story.shown}<DiscoveryCard found={story.shown} small={tiny} />{/key}
+      {#key story.shown}<DiscoveryCard found={story.shown} small={windowWidth < 600 || low} />{/key}
     {/if}
   </Toasts>
 </div>
@@ -663,9 +695,18 @@
     display: flex;
     flex-direction: column;
   }
-  .stage {
+  .work {
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+  /* What is below it has to make do with the rest. */
+  .stage {
+    flex: 1;
+    min-height: 180px;
     position: relative;
     display: flex;
     gap: 2px;
@@ -686,10 +727,10 @@
     flex-direction: column;
   }
   .side.left.wide {
-    width: 300px;
+    width: clamp(256px, 26vw, 300px);
   }
   .side.right {
-    width: 312px;
+    width: clamp(276px, 27vw, 312px);
   }
   .checks {
     --bar-right: 176px;
@@ -738,7 +779,7 @@
       display: none;
     }
   }
-  @media (max-width: 900px) {
+  @media (max-width: 899.98px) {
     .stage {
       flex-direction: column;
     }
@@ -760,6 +801,17 @@
     }
     .status .count {
       display: none;
+    }
+  }
+  /* A phone on its side. */
+  @media (max-height: 499.98px) {
+    .stage {
+      min-height: 0;
+    }
+    .side.left.wide {
+      position: static;
+      width: 280px;
+      box-shadow: none;
     }
   }
 </style>

@@ -179,6 +179,7 @@
 
 <style>
   .diagram {
+    container-type: size;
     position: relative;
     width: 100%;
     height: 100%;

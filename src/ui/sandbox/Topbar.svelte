@@ -151,7 +151,7 @@
     >
       <Icon name="save" size={24} />
     </button>
-    <button class="btn btn-primary btn-sm share" onclick={() => ondialog('share')}>
+    <button class="btn btn-primary btn-sm share" aria-label="Share" onclick={() => ondialog('share')}>
       <Icon name="share" size={16} /> <span>Share</span>
     </button>
     <button

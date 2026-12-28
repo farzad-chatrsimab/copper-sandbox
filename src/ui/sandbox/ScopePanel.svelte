@@ -194,7 +194,21 @@
   }
   .big .controls {
     flex: none;
-    width: 290px;
+    width: min(290px, 48cqw);
     overflow-y: auto;
+  }
+  /* Upright: the knobs go below the screen. */
+  @container (max-width: 560px) and (min-height: 240px) {
+    .big {
+      flex-direction: column;
+    }
+    .big :global(.screen) {
+      flex: 3;
+    }
+    .big .controls {
+      flex: 2;
+      width: auto;
+      min-height: 0;
+    }
   }
 </style>

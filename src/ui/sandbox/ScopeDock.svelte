@@ -39,11 +39,28 @@
 
 <style>
   .dock {
-    flex: none;
-    height: min(46%, 420px);
+    container-type: size;
+    flex: 0 1 auto;
+    height: min(max(52%, 220px), 420px);
+    min-height: 0;
     padding: 8px;
     background: var(--ui-panel);
     border-top: 2px solid var(--c0);
     overflow: hidden;
+  }
+  @media (max-width: 600px) {
+    .dock {
+      height: 66%;
+    }
+  }
+  /* A phone on its side has no room for more than this. */
+  @media (max-height: 499.98px) {
+    .dock {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      height: auto;
+      border-top: 0;
+    }
   }
 </style>

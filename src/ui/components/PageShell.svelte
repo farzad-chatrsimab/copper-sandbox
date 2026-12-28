@@ -91,4 +91,13 @@
       flex-basis: 100%;
     }
   }
+  /* A phone on its side: the page itself needs the room. */
+  @media (max-height: 499.98px) {
+    .bar {
+      padding-block: 4px;
+    }
+    .heading p {
+      display: none;
+    }
+  }
 </style>
