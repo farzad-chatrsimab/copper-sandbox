@@ -45,6 +45,8 @@
   // How much room there is. (The styles at the end go by the very same limits.)
   const narrow = new MediaQuery('max-width: 899.98px');
   const flat = new MediaQuery('max-height: 499.98px');
+  /** The bench is worked with fingers here, and not with a mouse. */
+  const finger = new MediaQuery('pointer: coarse');
   let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
   let windowHeight = $state(typeof window === 'undefined' ? 800 : window.innerHeight);
   /** The side panels float over the bench. */
@@ -56,6 +58,8 @@
 
   let focusToken = $state(0);
   let drawerOpen = $state(!narrow.current);
+  /** Out of the way while a part is pulled out of it, on a small screen. */
+  let drawerAway = $state(false);
   let inspectorOpen = $state(!narrow.current);
   /** Which of them were open when the window got small (when a tablet was turned, say). */
   let before: { drawer: boolean; inspector: boolean } | null = null;
@@ -492,9 +496,16 @@
   }
 
   /** A part was taken from the drawer: it can only be put down on the bench. */
-  function picked(): void {
-    if (small) drawerOpen = false;
+  function picked(held: boolean): void {
+    // (As long as the pointer holds it, its events go to the drawer. So that has to stay.)
+    if (small && held) drawerAway = true;
+    else if (small) drawerOpen = false;
     if (!benchShown) look('bench');
+  }
+
+  function released(): void {
+    if (drawerAway) drawerOpen = false;
+    drawerAway = false;
   }
 
   function toggleDrawer(): void {
@@ -565,9 +576,9 @@
 
   <div class="main">
     {#if drawerOpen || (lessonShown && beside)}
-      <div class="side left" class:wide={lessonShown && beside}>
+      <div class="side left" class:wide={lessonShown && beside} class:away={drawerAway}>
         {#if lessonShown && beside}{@render lessonPanel(false)}{/if}
-        {#if drawerOpen}<Drawer controller={ctl} onpick={picked} />{/if}
+        {#if drawerOpen}<Drawer controller={ctl} onpick={picked} onrelease={released} />{/if}
       </div>
     {/if}
     <div class="center" bind:clientWidth={centerWidth}>
@@ -646,9 +657,13 @@
     <span class="hint">
       {(benchShown && ctl.status) ||
         diagram?.status ||
-        (view === 'bench'
-          ? 'Drag parts from the drawer onto the breadboard, then drag from hole to hole to wire them up.'
-          : 'Drag to move the picture, scroll to zoom. Point at a line or a part to see what it is.')}
+        (view !== 'bench'
+          ? finger.current
+            ? 'Tap a line or a part to see what it is.'
+            : 'Drag to move the picture, scroll to zoom. Point at a line or a part to see what it is.'
+          : finger.current
+            ? 'Two fingers move and enlarge the bench. Drag from hole to hole for a wire.'
+            : 'Drag parts from the drawer onto the breadboard, then drag from hole to hole to wire them up.')}
     </span>
     <span class="muted count">
       {selectionCount ? `${selectionCount} selected · ` : ''}{doc.circuit.parts.length} parts
@@ -803,6 +818,10 @@
     .side.left {
       left: 0;
       width: min(280px, 86vw);
+    }
+    .side.away {
+      opacity: 0;
+      pointer-events: none;
     }
     .side.right {
       right: 0;

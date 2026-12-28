@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { onPaletteChange } from '../../styles/tokens';
   import type { BenchController } from '../bench/controller.svelte';
   import { Flow, segments } from '../bench/live';
@@ -17,6 +18,8 @@
     controller: BenchController;
   }
   let { controller: ctl }: Props = $props();
+
+  const finger = new MediaQuery('pointer: coarse');
 
   let wrap: HTMLDivElement;
   let canvas: HTMLCanvasElement;
@@ -231,7 +234,11 @@
     <div class="empty" aria-hidden="true">
       <p class="big">An empty bench</p>
       <p>Drag a <b>Breadboard</b> and a <b>Battery</b> out of the drawer to get started.</p>
-      <p class="muted">Scroll or pinch to zoom · drag the mat with <kbd>Space</kbd> held to pan</p>
+      {#if finger.current}
+        <p class="muted">Two fingers move and enlarge the bench</p>
+      {:else}
+        <p class="muted">Scroll or pinch to zoom · drag the mat with <kbd>Space</kbd> held to pan</p>
+      {/if}
     </div>
   {/if}
   <p id="bench-status" class="sr-only" aria-live="polite">{selectionText}</p>

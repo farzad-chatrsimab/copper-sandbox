@@ -66,6 +66,8 @@ export class DiagramController {
   private following = true;
   private mode: Mode = { kind: 'idle' };
   private pointers = new Map<number, XY>();
+  /** It was a finger that touched the picture last, and not a mouse. */
+  private touch = false;
   private spot: Spot = null;
   private tipTimer: ReturnType<typeof setTimeout> | null = null;
   private canvas: HTMLElement | null = null;
@@ -162,6 +164,7 @@ export class DiagramController {
   pointerDown(e: PointerEvent): void {
     const p = this.local(e);
     this.pointers.set(e.pointerId, p);
+    this.touch = e.pointerType === 'touch';
     this.hideTip();
     if (this.pointers.size > 1) {
       this.letGo();
@@ -194,10 +197,12 @@ export class DiagramController {
   pointerMove(e: PointerEvent): void {
     const p = this.local(e);
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+    this.touch = e.pointerType === 'touch';
     const m = this.mode;
     switch (m.kind) {
       case 'idle':
-        this.hover(p);
+        // (A finger that does nothing is what is left of two.)
+        if (!this.touch) this.hover(p);
         return;
       case 'press':
       case 'flip':
@@ -259,7 +264,8 @@ export class DiagramController {
   }
 
   pointerLeave(): void {
-    if (this.mode.kind !== 'idle') return;
+    // (A finger always leaves when it is lifted, and what came of it can still be read.)
+    if (this.mode.kind !== 'idle' || this.touch) return;
     this.spot = null;
     this.hideTip();
     this.status = '';
@@ -293,6 +299,8 @@ export class DiagramController {
         ? `This line is ${wires.length === 1 ? 'one wire' : `${wires.length} wires`} on the bench.`
         : 'No wire on the bench for this one: these legs share a strip of the breadboard.';
     }
+    // A mouse has read this before it clicked.
+    if (this.touch) this.status = this.describe(spot);
     sfx.play('select');
   }
 
@@ -362,11 +370,11 @@ export class DiagramController {
     if (!shape) return '';
     const title = partTitle(shape.part, shape.label);
     if (damageOf(shape.part.type, shape.part.props))
-      return `${title}. It is broken: double-click it to see why.`;
+      return `${title}. It is broken: ${this.touch ? 'the bar below says' : 'double-click it to see'} why.`;
     const hint = sim.powered ? HANDS_ON_HINT[shape.part.type] : undefined;
     const tale = this.diagram.tell?.(spot.part);
     if (tale) return `${title}. ${tale}${hint ? ` ${hint}` : ''}`;
-    return `${title}. ${hint ?? 'Double-click it for its settings.'}`;
+    return `${title}. ${hint ?? (this.touch ? '' : 'Double-click it for its settings.')}`.trim();
   }
 
   // ---------------------------------------------------------------- keys

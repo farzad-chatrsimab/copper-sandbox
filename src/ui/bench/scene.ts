@@ -57,6 +57,9 @@ export type Pick =
   | { kind: 'note'; note: string; resize: boolean }
   | { kind: 'none' };
 
+/** A part looks this far around for holes that its legs fit into (cells). */
+const REACH = 2.5;
+
 export class Scene {
   readonly parts: PartShape[] = [];
   readonly boards: PartShape[] = [];
@@ -128,6 +131,42 @@ export class Scene {
   /** A leg is "free" when it is not pushed into a breadboard hole. */
   legIsFree(l: PlacedLeg): boolean {
     return !this.holes.has(pointKey(l.x, l.y));
+  }
+
+  /**
+   * Where a part goes that is held at (x, y), which needn't be whole numbers. A leg over a
+   * breadboard has to go into a hole there, so this is the nearest place where all of them can. If
+   * there is none nearby, the part stays where it is held.
+   */
+  landing(part: PartInstance, x: number, y: number): Pt {
+    const held: Pt = [Math.round(x), Math.round(y)];
+    if (part.type === 'breadboard' || !this.boards.length) return held;
+    const legs = legsOf({ ...part, x: 0, y: 0 });
+    /** The strips its legs would be in there, or null where it can't go. */
+    const strips = ([px, py]: Pt): string[] | null => {
+      const list: string[] = [];
+      for (const leg of legs) {
+        const hole = this.hole(px + leg.x, py + leg.y);
+        if (hole) list.push(hole.strip);
+        else if (this.boards.some((b) => inside(b.body, px + leg.x, py + leg.y))) return null;
+      }
+      return list;
+    };
+    if (strips(held)) return held;
+    let best = held;
+    let least = Infinity;
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const at: Pt = [held[0] + dx, held[1] + dy];
+        const far = Math.hypot(at[0] - x, at[1] - y);
+        const list = far > REACH ? null : strips(at);
+        if (!list) continue;
+        // Rather into the board than next to it. And a chip had better stand astride the groove
+        // than have its legs joined in pairs.
+        const cost = far + (list.length ? 0 : 0.6) + (new Set(list).size < list.length ? 1.5 : 0);
+        if (cost < least) [best, least] = [at, cost];
+      }
+    return best;
   }
 
   /** Everything on the bench (grid cells), or null when it is empty. */

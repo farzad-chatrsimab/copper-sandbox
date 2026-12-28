@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import { sfx } from '../../audio/sfx';
   import { CATEGORIES, PART_DEFS, PART_TYPES, type Category } from '../../engine';
   import type { BenchController } from '../bench/controller.svelte';
@@ -7,10 +8,14 @@
 
   interface Props {
     controller: BenchController;
-    /** Called when a part was picked (narrow screens close the drawer). */
-    onpick?: () => void;
+    /** A part was picked (narrow screens close the drawer). `held`: the pointer still holds it. */
+    onpick?: (held: boolean) => void;
+    /** The pointer let go of it. */
+    onrelease?: () => void;
   }
-  let { controller: ctl, onpick }: Props = $props();
+  let { controller: ctl, onpick, onrelease }: Props = $props();
+
+  const finger = new MediaQuery('pointer: coarse');
 
   interface Card {
     type: string;
@@ -46,42 +51,73 @@
     ),
   );
 
-  let dragging: { id: number } | null = null;
+  /** The card under the pointer. Its part is `out` once it goes where the pointer goes. */
+  let held: { id: number; x: number; card: Card; out: boolean } | null = null;
+  /** The click at the end of this has nothing left to do. */
+  let taken = false;
+  /** So far sideways, and a finger pulls a part out. Up and down, it scrolls the list (CSS pixels). */
+  const SIDEWAYS = 10;
 
   function down(e: PointerEvent, card: Card): void {
     if (e.button !== 0) return;
+    held = { id: e.pointerId, x: e.clientX, card, out: false };
+    taken = false;
+    ctl.touch = e.pointerType === 'touch';
+    if (!ctl.touch) take(e);
+  }
+
+  function take(e: PointerEvent): void {
+    if (!held) return;
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
-      // Already released: the card still places on click.
+      // Already released: the part still waits for a click on the bench.
     }
-    dragging = { id: e.pointerId };
-    ctl.beginPlace(card.type, {}, true);
+    held.out = taken = true;
+    ctl.beginPlace(held.card.type, {}, true);
     sfx.play('select');
-    onpick?.();
+    onpick?.(true);
   }
 
   function move(e: PointerEvent): void {
-    if (dragging?.id === e.pointerId) ctl.placeMove(e);
+    if (held?.id !== e.pointerId) return;
+    if (!held.out && Math.abs(e.clientX - held.x) >= SIDEWAYS) take(e);
+    if (held.out) ctl.placeMove(e);
   }
 
   function up(e: PointerEvent): void {
-    if (dragging?.id !== e.pointerId) return;
-    dragging = null;
-    ctl.placeUp(e);
+    if (held?.id !== e.pointerId) return;
+    if (held.out) ctl.placeUp(e);
+    letGo();
+  }
+
+  /** The browser needs the finger for something else: to scroll the list. */
+  function lost(): void {
+    if (held?.out) ctl.cancel();
+    letGo();
+  }
+
+  function letGo(): void {
+    if (held?.out) onrelease?.();
+    held = null;
   }
 
   function click(e: MouseEvent, card: Card): void {
-    // Keyboard activation (Enter/Space) has no pointer: put it in the middle of the view.
-    if (e.detail !== 0) return;
-    ctl.placeAtCenter(card.type);
-    onpick?.();
+    // Enter or Space: there is no pointer, so it goes to the middle of the view.
+    if (e.detail === 0) ctl.placeAtCenter(card.type);
+    else if (taken) return;
+    else {
+      // A tap. The next one, on the bench, says where it goes.
+      ctl.beginPlace(card.type);
+      sfx.play('select');
+    }
+    onpick?.(false);
   }
 
   function searchKey(e: KeyboardEvent): void {
     if (e.key === 'Enter' && filtered.length) {
       ctl.placeAtCenter(filtered[0]!.type);
-      onpick?.();
+      onpick?.(false);
     } else if (e.key === 'Escape') {
       query = '';
     }
@@ -122,7 +158,7 @@
                   onpointerdown={(e) => down(e, card)}
                   onpointermove={move}
                   onpointerup={up}
-                  onpointercancel={() => (dragging = null)}
+                  onpointercancel={lost}
                   onclick={(e) => click(e, card)}
                 >
                   <span class="pic">
@@ -139,7 +175,11 @@
       <p class="none muted">No part matches “{query}”.</p>
     {/each}
   </div>
-  <p class="foot muted">Drag a part onto the bench, or click it and then click the bench.</p>
+  <p class="foot muted">
+    {finger.current
+      ? 'Tap a part, then tap the bench. Or pull it out sideways.'
+      : 'Drag a part onto the bench, or click it and then click the bench.'}
+  </p>
 </aside>
 
 <style>
@@ -213,8 +253,9 @@
     border: 2px solid var(--ui-panel-hi);
     color: var(--ui-text);
     cursor: grab;
-    touch-action: none;
+    touch-action: pan-y;
     user-select: none;
+    -webkit-touch-callout: none;
     font-family: var(--font-body);
   }
   .card:hover,

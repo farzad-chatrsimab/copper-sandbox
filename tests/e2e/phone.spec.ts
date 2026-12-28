@@ -1,4 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { emptyBench } from '../../src/circuits/starters';
+import { legsOf } from '../../src/engine';
+import { hint, holes } from './helpers';
 
 /** The app on a phone: little room, and fingers instead of a mouse. */
 test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
@@ -113,6 +116,134 @@ test('on its side, the lesson goes beside the bench and a close-up covers it', a
   await expect(closeUp).toHaveCount(0);
 });
 
+/** The bench with a breadboard and a battery, enlarged so far that fingers can hit the holes. */
+async function enlarged(page: Page): Promise<(name: string) => Spot> {
+  await page.goto('./#/sandbox?new=empty');
+  const { x, y, width, height } = (await view(page, /Workbench/).boundingBox())!;
+  // (The end of the board that is next to the battery.)
+  const [cx, cy] = [x + width / 3, y + height / 2];
+  await fingers(
+    page,
+    [
+      [cx - 20, cy],
+      [cx + 20, cy],
+    ],
+    [
+      [cx - 60, cy],
+      [cx + 60, cy],
+    ],
+  );
+  const at = await holes(page, emptyBench());
+  expect(at('a2')[0] - at('a1')[0]).toBeGreaterThan(20);
+  return at;
+}
+
+/** Tap a part in the drawer. (What is below the edge gets scrolled into view first.) */
+async function take(page: Page, part: RegExp): Promise<void> {
+  const drawer = page.getByRole('complementary', { name: 'Parts drawer' });
+  // (Right after a swipe, a first tap may do no more than stop it.)
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Parts drawer' }).tap();
+    await expect(drawer).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await page.getByRole('button', { name: part }).tap();
+  await expect(drawer).toHaveCount(0);
+}
+
+const undo = (page: Page) => page.getByRole('button', { name: /^Undo/ });
+
+test('a circuit can be built with nothing but fingers', async ({ page }) => {
+  const at = await enlarged(page);
+  const [ax, ay] = at('a1');
+  const cell = at('a2')[0] - ax;
+  /** The legs of the battery, which is up and to the left of hole a1. */
+  const [plus, minus] = legsOf(emptyBench().parts.find((p) => p.type === 'battery')!).map((leg): Spot => {
+    const [col, row] = [leg.x - 1, leg.y - 3];
+    return [ax + col * cell, ay + row * cell];
+  }) as [Spot, Spot];
+
+  // (A part comes to lie with its middle under the finger: the legs of the resistor are in b5 and b9.)
+  await take(page, /^LED:/);
+  await page.touchscreen.tap(...at('e9'));
+  await take(page, /^Resistor:/);
+  await page.touchscreen.tap(...at('b7'));
+  // One wire in one go, and one with two taps, which needn't be quite right.
+  await fingers(page, [plus], [at('a5')]);
+  const [x, y] = at('a10');
+  await page.touchscreen.tap(x + 8, y - 8);
+  await page.touchscreen.tap(...minus);
+  await expect(page.getByText('The wiring looks complete.')).toBeVisible();
+
+  await page.getByRole('button', { name: "What's happening?" }).tap();
+  await page.getByRole('button', { name: 'Power on' }).tap();
+  await expect(page.getByText(/LED1.*lights up/).last()).toBeVisible();
+});
+
+test('the parts list scrolls under a finger, and a pull to the side takes a part out', async ({ page }) => {
+  await page.goto('./#/sandbox?new=empty');
+  await page.getByRole('button', { name: 'Parts drawer' }).tap();
+  const drawer = page.getByRole('complementary', { name: 'Parts drawer' });
+  const battery = page.getByRole('button', { name: /^Battery:/ });
+  const { x, y, width, height } = (await battery.boundingBox())!;
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  await fingers(page, [[cx, cy + 200]], [[cx + 4, cy - 60]]);
+  await expect(async () => {
+    expect((await battery.boundingBox())!.y).toBeLessThan(y - 150);
+  }).toPass({ timeout: 2000 });
+  await expect(drawer).toBeVisible();
+  await expect(undo(page)).toBeDisabled();
+
+  // (After a swipe, the list goes on for a while.)
+  const card = page.getByRole('button', { name: /^Resistor:/ });
+  await card.scrollIntoViewIfNeeded();
+  let last = NaN;
+  await expect(async () => {
+    const before = last;
+    last = (await card.boundingBox())!.y;
+    expect(last).toBe(before);
+  }).toPass();
+  await fingers(page, [[cx, last + 40]], [[cx + 200, last + 60]]);
+  await expect(drawer).toHaveCount(0);
+  await expect(hint(page)).toContainText('R1');
+});
+
+test('two fingers can move and enlarge the bench while a part waits to be put down', async ({ page }) => {
+  await page.goto('./#/sandbox?new=empty');
+  const { x, y, width, height } = (await view(page, /Workbench/).boundingBox())!;
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  await take(page, /^LED:/);
+  await fingers(
+    page,
+    [
+      [cx - 20, cy],
+      [cx + 20, cy],
+    ],
+    [
+      [cx - 50, cy],
+      [cx + 50, cy],
+    ],
+  );
+  await expect(undo(page)).toBeDisabled();
+  // A finger that slides off the bench puts nothing down, either.
+  await fingers(page, [[cx, cy]], [[cx, y - 30]]);
+  await expect(undo(page)).toBeDisabled();
+  await take(page, /^LED:/);
+  await page.touchscreen.tap(cx, cy);
+  await expect(undo(page)).toBeEnabled();
+});
+
+test('a finger that strokes over the breadboard moves the picture, not the board', async ({ page }) => {
+  const at = await enlarged(page);
+  const [x, y] = at('e5');
+  const cell = at('e6')[0] - x;
+  // From the groove in its middle.
+  await fingers(page, [[x, y + 1.5 * cell]], [[x + 60, y + 1.5 * cell + 40]]);
+  await expect(undo(page)).toBeDisabled();
+  const after = await holes(page, emptyBench());
+  expect(Math.abs(after('e5')[0] - x - 60)).toBeLessThan(3);
+  expect(Math.abs(after('e5')[1] - y - 40)).toBeLessThan(3);
+});
+
 test('fingers move, enlarge and pick things in the other views', async ({ page }) => {
   await page.goto('./#/sandbox?new=first');
   await page.getByRole('button', { name: 'Schematic' }).tap();
@@ -181,6 +312,7 @@ test('fingers move, enlarge and pick things in the other views', async ({ page }
     await inspector.tap();
   }
   expect(picked).toBe('B1');
+  await expect(hint(page)).toContainText('B1');
 });
 
 test('the big screen of an oscilloscope is big on a phone, too', async ({ page }) => {
