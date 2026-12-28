@@ -309,6 +309,22 @@ describe('op-amp', () => {
     expect(amplifier(2).volts).toBeCloseTo(7.5 - 0.045, 1);
   });
 
+  it('follows a wave without hurrying the simulator', () => {
+    const { b, ps, part } = powered(9);
+    const u = part('opamp');
+    const src = part('generator', { wave: 'sine', hz: 100, vpp: 1, offset: 2 });
+    b.connect(ps, '+', u, 'v+').connect(ps, '-', u, 'v-').connect(src, '-', ps, '-');
+    b.connect(src, '+', u, 'in1+').connect(u, 'out1', u, 'in1-');
+    const sim = simulate(b);
+    sim.run(0.02);
+    const { steps, rejected } = sim.stats;
+    sim.run(0.1);
+    expect(sim.legVoltage(u, 'out1')).toBeCloseTo(sim.legVoltage(src, '+'), 3);
+    // Ten waves, each of which the generator wants to see in 60 steps.
+    expect(sim.stats.steps - steps).toBeLessThan(700);
+    expect(sim.stats.rejected - rejected).toBeLessThan(20);
+  });
+
   it('moves no faster than 0.3 V/µs', () => {
     const { b, ps, part, r } = powered(12);
     const u = part('opamp');

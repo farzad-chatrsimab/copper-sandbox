@@ -395,6 +395,8 @@ class Amplifier {
 export class OpAmp extends Chip {
   private readonly amps: Amplifier[];
   private info: StepInfo = { h: 0, method: 'be', t: 0, dc: true };
+  /** This step was accepted, and `z` is already where it led. */
+  private done = false;
 
   constructor(ctx: DeviceContext, names: string[]) {
     super(ctx, names);
@@ -413,6 +415,7 @@ export class OpAmp extends Chip {
 
   override begin(info: StepInfo): void {
     this.info = info;
+    this.done = false;
   }
 
   protected stampInside(s: Stamp): void {
@@ -443,7 +446,8 @@ export class OpAmp extends Chip {
   }
 
   override readStates(x: Float64Array, out: Float64Array): void {
-    for (const a of this.amps) out[a.state] = this.damage ? 0 : this.settle(a, x);
+    // (Going on from where the step ended would be a step too far.)
+    for (const a of this.amps) out[a.state] = this.damage ? 0 : this.done ? a.z : this.settle(a, x);
   }
 
   private settle(a: Amplifier, x: Float64Array): number {
@@ -452,6 +456,7 @@ export class OpAmp extends Chip {
 
   override accept(x: Float64Array, info: StepInfo): boolean {
     if (!this.damage) for (const a of this.amps) a.z = this.settle(a, x);
+    this.done = true;
     return super.accept(x, info);
   }
 
