@@ -409,6 +409,13 @@ describe('nearly right is not right, and the judge says why', () => {
     ],
     'and: an or': [() => attempt('and', get('or').bench(true)), /^2 of 4 lines are right\.$/],
     'nand: an and': [() => attempt('nand', get('and').bench(true)), /^No line is right\.$/],
+    'nor: a nand': [() => attempt('nor', get('nand').bench(true)), /^2 of 4 lines are right\.$/],
+    'xor: an or': [() => attempt('xor', get('or').bench(true)), /^3 of 4 lines are right\.$/],
+    'adder: nothing to carry': [
+      // (The resistor that pulls column 22 up at the bottom.)
+      () => almost('adder', (c) => remove(c, part(c, 'resistor', { ohms: 1000 }).id)),
+      /^3 of 4 lines are right\.$/,
+    ],
     'not: swapping the wires of the switch': [
       () => {
         const b = new Bench('Mine', { battery: '9v', rails: true });
