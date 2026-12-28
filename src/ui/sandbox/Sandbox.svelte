@@ -7,10 +7,12 @@
   import { BenchController } from '../bench/controller.svelte';
   import Icon from '../components/Icon.svelte';
   import Toasts from '../components/Toasts.svelte';
+  import { setReader } from '../links';
   import { router } from '../router.svelte';
   import { closeUpOf } from '../inside';
   import { doc } from '../state/doc.svelte';
   import { problems } from '../state/problems.svelte';
+  import { reader } from '../state/reader.svelte';
   import { sim } from '../state/sim.svelte';
   import { lesson } from '../state/lesson.svelte';
   import { loadAutosave, putAside, saveAutosave, saveCircuit, takeBack, type Bench } from '../state/persist';
@@ -27,6 +29,7 @@
   import Inspector from './Inspector.svelte';
   import LessonPanel from './LessonPanel.svelte';
   import ProblemsPanel from './ProblemsPanel.svelte';
+  import ReaderDialog from './ReaderDialog.svelte';
   import ShareDialog from './ShareDialog.svelte';
   import RunBar from './RunBar.svelte';
   import ScopeDock from './ScopeDock.svelte';
@@ -42,6 +45,12 @@
   let drawerOpen = $state(!narrow());
   let inspectorOpen = $state(!narrow());
   let dialog = $state<'circuits' | 'share' | null>(null);
+  // Whatever links to the Field Guide from here opens it over the bench.
+  setReader((id) => {
+    ctl.cancel();
+    reader.show(id);
+    sfx.play('click');
+  });
   let remix = $state<string | null>(null);
   /** Shown below the bench: an oscilloscope with a big screen, or the inside of a part. */
   let bigScope = $state<string | null>(null);
@@ -128,6 +137,7 @@
     ctl.cancel();
     ctl.pendingFit = true;
     remix = null;
+    reader.close();
     problems.hush();
     lesson.current = bench.lesson;
     lesson.open = true;
@@ -264,6 +274,7 @@
     return () => {
       sim.onbreak.delete(broke);
       sim.stop();
+      reader.close();
       void flush();
       ctl.cancel();
       document.removeEventListener('visibilitychange', hide);
@@ -311,7 +322,7 @@
   }
 
   function onKey(e: KeyboardEvent): void {
-    if (dialog) return;
+    if (dialog || reader.id) return;
     const target = e.target as HTMLElement;
     const typing = !!target.closest?.('input, textarea, select, [contenteditable="true"]');
     const mod = e.ctrlKey || e.metaKey;
@@ -527,6 +538,7 @@
     onbringback={(id) => void bringBack(id)}
   />
   <ShareDialog open={dialog === 'share'} onclose={() => (dialog = null)} />
+  <ReaderDialog />
   <Toasts />
 </div>
 

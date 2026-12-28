@@ -1,4 +1,5 @@
 /** Where the links in lessons lead. */
+import { getContext, setContext } from 'svelte';
 import { findEntry } from '../content/guide';
 import { findScenario } from '../content/scenarios';
 import { href } from './route';
@@ -24,4 +25,20 @@ export function linkOf(to: string): Link | null {
     default:
       return null;
   }
+}
+
+const READER = Symbol('reader');
+
+/** From here down, links to the Field Guide open right here and don't lead away. */
+export const setReader = (show: (id: string) => void): void => void setContext(READER, show);
+
+/** What a click on a link to the Field Guide does. */
+export function getReader(): (e: MouseEvent, id: string) => void {
+  const show = getContext<((id: string) => void) | undefined>(READER);
+  return (e, id) => {
+    // (With Ctrl and the like it opens in a new tab, as links do anywhere.)
+    if (!show || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    show(id);
+  };
 }

@@ -41,7 +41,7 @@ export class Lab {
 
   constructor(circuit: Circuit) {
     this.circuit = cloneCircuit(circuit);
-    this.nl = compileNetlist(this.circuit);
+    this.nl = this.compile();
     this.sim = new Simulator(this.nl);
     this.last = this.sim.frame();
   }
@@ -154,8 +154,19 @@ export class Lab {
     return this.last.vAvg[this.net(at)]!;
   }
 
+  private compile(): Netlist {
+    const nl = compileNetlist(this.circuit);
+    // Resistors may be tougher here than any you can buy: what stands around the part that
+    // somebody wants to look at must not burn itself.
+    for (const p of nl.parts) {
+      const { watts } = this.part(p.id).props;
+      if (typeof watts === 'number') p.props.watts = watts;
+    }
+    return nl;
+  }
+
   private rebuild(): void {
-    this.nl = compileNetlist(this.circuit);
+    this.nl = this.compile();
     this.sim = new Simulator(this.nl, { carry: this.sim.carry() });
   }
 }

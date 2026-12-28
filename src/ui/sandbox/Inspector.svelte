@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { sfx } from '../../audio/sfx';
+  import { entryOfPart } from '../../content/guide';
   import {
     bandName,
     formatSI,
@@ -19,6 +20,7 @@
   import type { BenchController } from '../bench/controller.svelte';
   import { describePoint } from '../bench/scene';
   import { WIRE_COLORS } from '../bench/sprites';
+  import GuideLink from '../components/GuideLink.svelte';
   import Icon from '../components/Icon.svelte';
   import { partValue } from '../describe';
   import { closeUpOf } from '../inside';
@@ -251,17 +253,25 @@
       </div>
     </header>
     <p class="blurb">{def.blurb}</p>
-    {#if closeUpOf(part.type)}
-      {@const open = inside === part.id}
-      <button
-        class="btn btn-sm look"
-        aria-pressed={open}
-        title="{open ? 'Close the close-up' : 'What goes on in there?'} (I)"
-        onclick={() => oninside(open ? null : part.id)}
-      >
-        <Icon name="dive" size={16} /> Look inside
-      </button>
-    {/if}
+    {@const page = entryOfPart(part.type)}
+    <div class="more">
+      {#if closeUpOf(part.type)}
+        {@const open = inside === part.id}
+        <button
+          class="btn btn-sm look"
+          aria-pressed={open}
+          title="{open ? 'Close the close-up' : 'What goes on in there?'} (I)"
+          onclick={() => oninside(open ? null : part.id)}
+        >
+          <Icon name="dive" size={16} /> Look inside
+        </button>
+      {/if}
+      {#if page}
+        <GuideLink class="btn btn-sm" title="What it is for, and how it works" id={page.id}>
+          <Icon name="book" size={16} /> Read about it
+        </GuideLink>
+      {/if}
+    </div>
 
     {#if wrong.length}
       <section aria-label="Problems with {label}">
@@ -626,10 +636,16 @@
   .legs .loose span {
     color: var(--ui-warn);
   }
+  .more,
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .more :global(a) {
+    text-decoration: none;
+  }
+  .actions {
     margin-top: 4px;
   }
   .swatches {

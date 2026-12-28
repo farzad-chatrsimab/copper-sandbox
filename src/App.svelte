@@ -2,6 +2,7 @@
   import { sfx } from './audio/sfx';
   import BootScreen from './ui/BootScreen.svelte';
   import PageShell from './ui/components/PageShell.svelte';
+  import Guide from './ui/pages/Guide.svelte';
   import Scenarios from './ui/pages/Scenarios.svelte';
   import { router } from './ui/router.svelte';
   import Sandbox from './ui/sandbox/Sandbox.svelte';
@@ -35,9 +36,7 @@
     <SettingsPanel />
   </PageShell>
 {:else if router.route.name === 'guide'}
-  <PageShell title="Field Guide" subtitle="An encyclopedia of every part and idea.">
-    <p>The Field Guide is being written. Come back soon!</p>
-  </PageShell>
+  <Guide />
 {:else if router.route.name === 'scenarios'}
   <Scenarios />
 {:else if router.route.name === 'challenges'}

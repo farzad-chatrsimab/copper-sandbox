@@ -2,6 +2,7 @@
   /** A text of a lesson, in the markup of content/rich.ts. */
   import { parseLine, parseText, type Inline } from '../../content/rich';
   import { linkOf } from '../links';
+  import GuideLink from './GuideLink.svelte';
 
   interface Props {
     text: string;
@@ -13,7 +14,7 @@
 
 <!-- (All on one line: a line break would put a space between the words.) -->
 <!-- prettier-ignore -->
-{#snippet words(line: Inline[])}{#each line as bit, i (i)}{#if bit.kind === 'strong'}<strong>{bit.text}</strong>{:else if bit.kind === 'em'}<em>{bit.text}</em>{:else if bit.kind === 'code'}<kbd>{bit.text}</kbd>{:else if bit.kind === 'link'}{@const link = linkOf(bit.to)}{#if link}<a href={link.href} target={link.outside ? '_blank' : null} rel={link.outside ? 'noopener' : null}>{bit.text}</a>{:else}{bit.text}{/if}{:else}{bit.text}{/if}{/each}{/snippet}
+{#snippet words(line: Inline[])}{#each line as bit, i (i)}{#if bit.kind === 'strong'}<strong>{bit.text}</strong>{:else if bit.kind === 'em'}<em>{bit.text}</em>{:else if bit.kind === 'code'}<kbd>{bit.text}</kbd>{:else if bit.kind === 'link'}{@const link = linkOf(bit.to)}{#if link?.guide}<GuideLink id={link.guide}>{bit.text}</GuideLink>{:else if link}<a href={link.href} target={link.outside ? '_blank' : null} rel={link.outside ? 'noopener' : null}>{bit.text}</a>{:else}{bit.text}{/if}{:else}{bit.text}{/if}{/each}{/snippet}
 
 {#if inline}
   {@render words(parseLine(text))}

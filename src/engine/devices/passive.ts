@@ -3,7 +3,7 @@
  * pots, light and temperature sensors), switches, fuses, light bulbs,
  * capacitors and inductors.
  */
-import { BULBS, FUSES, potShare } from '../parts/models';
+import { BULBS, FUSES, ldrOhms, ntcOhms, potShare } from '../parts/models';
 import type { Props } from '../types';
 import {
   Device,
@@ -72,19 +72,17 @@ export class Resistor extends Device {
   }
 }
 
-/** A light-dependent resistor (cadmium sulphide cell, like the GL5528). */
+/** A light-dependent resistor. */
 export class Ldr extends Resistor {
   protected override resistance(props: Props): number {
-    const lux = Math.max(0.01, numProp(props, 'lux', 300));
-    return Math.min(1e6, Math.max(80, 10_000 * (lux / 10) ** -0.7));
+    return ldrOhms(numProp(props, 'lux', 300));
   }
 }
 
-/** An NTC thermistor, 10 kΩ at 25 °C, B = 3950 K. */
+/** A thermistor. */
 export class Ntc extends Resistor {
   protected override resistance(props: Props): number {
-    const t = numProp(props, 'celsius', 25) + 273.15;
-    return 10_000 * Math.exp(3950 * (1 / t - 1 / 298.15));
+    return ntcOhms(numProp(props, 'celsius', 25));
   }
 }
 

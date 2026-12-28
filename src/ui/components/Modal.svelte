@@ -7,9 +7,12 @@
     title: string;
     onclose: () => void;
     children: Snippet;
-    wide?: boolean;
+    /** Buttons beside the one that closes it. */
+    tools?: Snippet;
+    /** As wide as this if there is room (CSS pixels). */
+    width?: number;
   }
-  let { open, title, onclose, children, wide = false }: Props = $props();
+  let { open, title, onclose, children, tools, width = 560 }: Props = $props();
 
   let dialog: HTMLDialogElement;
 
@@ -22,7 +25,7 @@
 
 <dialog
   bind:this={dialog}
-  class:wide
+  style:--width="{width}px"
   aria-label={title}
   {onclose}
   onclick={(e) => {
@@ -33,6 +36,7 @@
     <div class="frame">
       <header>
         <h2>{title}</h2>
+        {@render tools?.()}
         <button class="btn btn-ghost btn-icon" aria-label="Close" onclick={onclose}>
           <Icon name="close" size={24} />
         </button>
@@ -48,11 +52,8 @@
     border: 0;
     background: transparent;
     color: var(--ui-text);
-    width: min(560px, calc(100vw - 24px));
+    width: min(var(--width), calc(100vw - 24px));
     max-height: calc(100dvh - 48px);
-  }
-  dialog.wide {
-    width: min(820px, calc(100vw - 24px));
   }
   dialog::backdrop {
     background: rgb(0 0 0 / 0.6);
@@ -68,11 +69,12 @@
   header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
     padding: 8px 8px 8px 16px;
     border-bottom: 2px solid var(--c0);
   }
   h2 {
+    flex: 1;
     margin: 0;
     font-size: 14px;
     color: var(--ui-accent);

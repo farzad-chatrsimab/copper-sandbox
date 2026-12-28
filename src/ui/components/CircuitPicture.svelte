@@ -29,7 +29,7 @@
   import { onMount } from 'svelte';
   import type { Lab } from '../../content/lab';
   import type { Circuit } from '../../engine';
-  import { atMoment, drawPicture } from '../bench/picture';
+  import { atMoment, Picture } from '../bench/picture';
   import { settings } from '../state/settings.svelte';
 
   interface Props {
@@ -54,7 +54,8 @@
       canvas.height = Math.round(h * dpr);
       const ctx = canvas.getContext('2d', { alpha: false });
       const { width, height } = canvas;
-      if (ctx) drawPicture(ctx, { ...atMoment(circuit(), moment), width, height, closeUp: true });
+      const now = atMoment(circuit(), moment);
+      if (ctx) new Picture(now.circuit, true).draw(ctx, { width, height, live: now.live });
     });
   });
 

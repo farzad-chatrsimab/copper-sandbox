@@ -132,7 +132,7 @@
     });
 </script>
 
-<Modal {open} title="My circuits" {onclose} wide>
+<Modal {open} title="My circuits" {onclose} width={820}>
   <div class="save">
     <label class="field grow">
       <span>Save this circuit as</span>

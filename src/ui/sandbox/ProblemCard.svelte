@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { pageAbout } from '../../content/guide/problems';
   import type { FixAction } from '../../engine';
   import type { BenchController } from '../bench/controller.svelte';
+  import GuideLink from '../components/GuideLink.svelte';
   import Icon from '../components/Icon.svelte';
   import { keepUnits, timeText } from '../describe';
   import { canFix, type Problem } from '../problems';
@@ -19,6 +21,7 @@
     return (d.actions ?? []).filter((a) => canFix(a, doc.circuit.parts));
   });
   const fused = $derived(!!d.broken && doc.scene.byId.get(d.broken)?.part.type === 'meter');
+  const page = $derived(pageAbout(d.code, doc.scene.byId.get(d.broken ?? d.parts?.[0] ?? '')?.part.type));
   const label = $derived(d.broken ? (doc.scene.labels.get(d.broken) ?? 'it') : '');
 
   /** Just used: a double click must not turn a part round and straight back again. */
@@ -47,7 +50,7 @@
   {:else}
     <div class="item">{@render text()}</div>
   {/if}
-  {#if fixes.length || d.broken}
+  {#if fixes.length || d.broken || page}
     <div class="actions">
       {#each fixes as a (a.label)}
         <button class="btn btn-sm btn-primary" onclick={() => use(() => ctl.fix(a))}>
@@ -60,6 +63,12 @@
           <Icon name="reset" size={16} />
           {fused ? 'Replace its fuse' : `Replace ${label}`}
         </button>
+      {/if}
+      {#if page}
+        <GuideLink class="btn btn-sm btn-ghost" title="Read about it in the Field Guide" id={page.id}>
+          <Icon name="book" size={16} />
+          {page.title}
+        </GuideLink>
       {/if}
     </div>
   {/if}
@@ -121,9 +130,10 @@
     padding: 2px 8px 8px;
   }
   /* "Change R1 to 390 Ω and replace LED1" takes two lines in the inspector. */
-  .actions .btn {
+  .actions :global(.btn) {
     padding-block: 4px;
     text-align: left;
+    text-decoration: none;
     line-height: 1.15;
   }
 </style>

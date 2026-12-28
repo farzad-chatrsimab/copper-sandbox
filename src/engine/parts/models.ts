@@ -471,6 +471,14 @@ export const PHOTO = {
   pmax: 0.165,
 } as const;
 
+/** A cell of cadmium sulphide, like the GL5528: 10 kΩ at 10 lx, and less in more light (Ω). */
+export const ldrOhms = (lux: number): number =>
+  Math.min(1e6, Math.max(80, 10_000 * (Math.max(0.01, lux) / 10) ** -0.7));
+
+/** An NTC thermistor, 10 kΩ at 25 °C, B = 3950 K (Ω). */
+export const ntcOhms = (celsius: number): number =>
+  10_000 * Math.exp(3950 * (1 / (celsius + 273.15) - 1 / 298.15));
+
 // ------------------------------------------------------------------ bench supply
 
 /** The knobs of the bench supply go this far. */

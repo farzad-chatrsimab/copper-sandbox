@@ -4,6 +4,7 @@
   import { tidy } from '../../content/rich';
   import { findScenario } from '../../content/scenarios';
   import { sfx } from '../../audio/sfx';
+  import GuideLink from '../components/GuideLink.svelte';
   import Icon from '../components/Icon.svelte';
   import RichText from '../components/RichText.svelte';
   import { href } from '../route';
@@ -60,7 +61,7 @@
           <p class="read">
             <span class="muted">Read about</span>
             {#each read as entry (entry.id)}
-              <a class="btn btn-sm" href={href('guide', [entry.id])}>{entry.title}</a>
+              <GuideLink class="btn btn-sm" id={entry.id}>{entry.title}</GuideLink>
             {/each}
           </p>
         {/if}
@@ -168,7 +169,7 @@
     align-items: center;
     gap: 6px;
   }
-  a.btn {
+  .body :global(a.btn) {
     text-decoration: none;
   }
 </style>
