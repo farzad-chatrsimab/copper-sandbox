@@ -7,10 +7,11 @@
  *   #/sandbox?new=empty      an empty bench: a breadboard and a battery
  *   #/sandbox?new=first      the first circuit: battery, resistor and LED
  *   #/sandbox?scenario=id    load a starter scenario
+ *   #/sandbox?challenge=id   load a challenge
  *   #/sandbox?build=…        a shared circuit (lz-string compressed JSON)
  *   #/guide, #/guide/led     the Field Guide (optionally at an entry)
- *   #/scenarios              scenario gallery
- *   #/challenges[/id]        challenges
+ *   #/scenarios[/topic]      scenario gallery
+ *   #/challenges[/topic]     challenges
  *   #/settings               settings
  */
 

@@ -15,7 +15,7 @@ export const ZOOM_STEPS = [4, 6, 8, 12, 16, 24, 32, 40, 48, 64, 80];
 export const DEFAULT_ZOOM = 24;
 /** Below this zoom parts are drawn as plain blocks. */
 export const LOD_BLOCKS = 7;
-/** At or above this zoom part labels and hole letters appear. */
+/** At or above this zoom hole letters appear, and the labels of all parts (not only names that were chosen). */
 export const LOD_DETAIL = 16;
 
 export class Camera {

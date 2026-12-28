@@ -71,9 +71,11 @@ describe('links in the texts', () => {
     expect(linkOf('led')).toEqual({ href: '#/guide/led', guide: 'led' });
     expect(linkOf('scenario:blinks')!.href).toBe('#/sandbox?scenario=blinks');
     expect(linkOf('scenario:blinks')!.guide).toBeUndefined();
+    expect(linkOf('challenge:or')).toEqual({ href: '#/sandbox?challenge=or' });
     expect(linkOf('https://example.com/')).toEqual({ href: 'https://example.com/', outside: true });
     // What leads nowhere is only words.
-    for (const lost of ['nonsense', 'scenario:nonsense', 'other:led']) expect(linkOf(lost)).toBeNull();
+    for (const lost of ['nonsense', 'scenario:nonsense', 'challenge:nonsense', 'other:led'])
+      expect(linkOf(lost)).toBeNull();
   });
 });
 

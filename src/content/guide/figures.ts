@@ -1,5 +1,5 @@
 /** What the moving pictures of the Field Guide are made of. */
-import { CircuitBuilder, formatSI, type Circuit, type Props, type Pt, type Rot } from '../../engine';
+import { CircuitBuilder, type Circuit, type Props, type Pt, type Rot } from '../../engine';
 import { SLOT } from '../../styles/palette';
 import { Lab } from '../lab';
 import type { Demo, Knob, Settings } from './types';
@@ -129,14 +129,3 @@ export function setUp(demo: Demo): Lab {
   for (const k of demo.knobs) turn(lab, k, start(k));
   return lab;
 }
-
-// ------------------------------------------------------------------ numbers in words
-
-/** What leaks through things that are off counts as nothing. */
-const shown = (x: number, least: number, unit: string): string =>
-  formatSI(Math.abs(x) < least ? 0 : Math.abs(x), unit).replace('-', '−');
-
-export const A = (amps: number): string => shown(amps, 1e-6, 'A');
-export const V = (volts: number): string => (volts < -1e-3 ? '−' : '') + shown(volts, 1e-3, 'V');
-export const W = (watts: number): string => shown(watts, 1e-6, 'W');
-export const R = (ohms: number): string => shown(ohms, 1e-3, 'Ω');

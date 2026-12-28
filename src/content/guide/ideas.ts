@@ -1,5 +1,6 @@
 /** The ideas everything else rests on. */
-import { A, choice, dial, lever, mat, ohms, R, V, volts, W } from './figures';
+import { A, R, V, W } from '../words';
+import { choice, dial, lever, mat, ohms, volts } from './figures';
 import type { GuideEntry } from './types';
 
 export const IDEAS: GuideEntry[] = [

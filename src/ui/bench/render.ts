@@ -22,7 +22,7 @@ import {
   type LiveStyle,
   type Segment,
 } from './live';
-import type { Scene } from './scene';
+import type { PartShape, Scene } from './scene';
 import { drawSmoke, type Smoke } from './smoke';
 import { AP, drawSprite, lighter } from './painter';
 import { blockColor, partSprite } from './sprites';
@@ -152,7 +152,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
       if (!visible(s.body)) continue;
       const badge = input.badges.get(s.part.id);
       if (badge) drawBadge(ctx, cam, s.body, badge);
-      if (input.labels && cam.zoom >= LOD_DETAIL) drawLabel(ctx, cam, s.body, s.label);
+      if (input.labels && (s.named || cam.zoom >= LOD_DETAIL)) drawLabel(ctx, cam, s);
     }
   }
 
@@ -311,17 +311,18 @@ export function drawBadge(
   drawText(ctx, '!', x + 6, y + 2, color(VOID), 2);
 }
 
-function drawLabel(ctx: CanvasRenderingContext2D, cam: Camera, body: Rect, label: string): void {
+/** Labels stay in the background, except for names that somebody chose: those are for reading. */
+function drawLabel(ctx: CanvasRenderingContext2D, cam: Camera, { body, label, named }: PartShape): void {
   const scale = cam.zoom >= 40 ? 3 : 2;
   const w = textWidth(label) * scale;
   const a = cam.toScreen(body.x + body.w / 2, body.y);
   const x = Math.round(a.x - w / 2);
   const y = Math.round(a.y - 6 * scale - 3);
   ctx.fillStyle = color(VOID);
-  ctx.globalAlpha = 0.6;
+  ctx.globalAlpha = named ? 1 : 0.6;
   ctx.fillRect(x - 2, y - 2, w + 4, 5 * scale + 4);
   ctx.globalAlpha = 1;
-  drawText(ctx, label, x, y, color(FOG), scale);
+  drawText(ctx, label, x, y, color(named ? BONE : FOG), scale);
 }
 
 // ------------------------------------------------------------------ breadboard strips

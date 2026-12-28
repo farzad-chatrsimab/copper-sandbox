@@ -4,24 +4,25 @@ import type { Circuit } from '../../engine';
 import type { Scenario } from './types';
 
 /** An input: a slide switch that gives + or −. Its middle leg is in column 4. */
-function input(b: Bench, name: 'A' | 'B'): void {
+export function input(b: Bench, name: 'A' | 'B'): void {
   const [row, half, rail] = name === 'A' ? ['e', 'T', ''] : ['h', 'B', '_'];
   b.put('slide', `${row}3`, {}, { id: name, label: name });
   b.join(`${half}3`, `${rail}-`).join(`${half}5`, `${rail}+`);
 }
 
 /** The same with 10 kΩ behind it, for the base of a bipolar transistor. It ends in column 8. */
-function baseInput(b: Bench, name: 'A' | 'B'): void {
+export function baseInput(b: Bench, name: 'A' | 'B'): void {
   input(b, name);
   const row = name === 'A' ? 'b' : 'i';
   b.across('resistor', `${row}4`, `${row}8`, { ohms: 10_000 });
 }
 
-/** The output, in this column of the top half: a light from there to −. */
-function output(b: Bench, x: number): void {
-  b.across('resistor', `b${x}`, `b${x + 4}`, { ohms: 1000 });
-  b.across('led', `e${x + 4}`, `e${x + 5}`, { color: 'green' }, { id: 'OUT', label: 'OUT' });
-  b.join(`T${x + 5}`, '-');
+/** An output, in this column: a light from there to −. */
+export function output(b: Bench, x: number, name = 'OUT', half: 'T' | 'B' = 'T'): void {
+  const [bent, light, rail] = half === 'T' ? ['b', 'e', '-'] : ['i', 'g', '_-'];
+  b.across('resistor', `${bent}${x}`, `${bent}${x + 4}`, { ohms: 1000 });
+  b.across('led', `${light}${x + 4}`, `${light}${x + 5}`, { color: 'green' }, { id: name, label: name });
+  b.join(`${half}${x + 5}`, rail);
 }
 
 function notGate(): Circuit {
@@ -34,7 +35,7 @@ function notGate(): Circuit {
   return b.done();
 }
 
-function nandGate(): Circuit {
+export function nandGate(): Circuit {
   const b = new Bench('NAND: not both', { battery: '9v', rails: true });
   baseInput(b, 'A');
   baseInput(b, 'B');
@@ -46,7 +47,7 @@ function nandGate(): Circuit {
   return b.done();
 }
 
-function norGate(): Circuit {
+export function norGate(): Circuit {
   const b = new Bench('NOR: neither', { battery: '9v', rails: true });
   baseInput(b, 'A');
   baseInput(b, 'B');

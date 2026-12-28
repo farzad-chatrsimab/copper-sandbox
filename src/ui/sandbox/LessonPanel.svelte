@@ -1,25 +1,36 @@
 <script lang="ts">
-  /** The card beside the bench: what to try with a ready-made circuit, and what is behind it. */
+  /**
+   * The card beside the bench. For a ready-made circuit: what to try with it, and what is behind it.
+   * For a challenge: the task.
+   */
+  import { findChallenge } from '../../content/challenges';
   import { findEntry } from '../../content/guide';
   import { tidy } from '../../content/rich';
   import { findScenario } from '../../content/scenarios';
   import { sfx } from '../../audio/sfx';
   import GuideLink from '../components/GuideLink.svelte';
   import Icon from '../components/Icon.svelte';
+  import Level from '../components/Level.svelte';
   import RichText from '../components/RichText.svelte';
   import { href } from '../route';
   import { lesson } from '../state/lesson.svelte';
+  import ChallengeTask from './ChallengeTask.svelte';
 
   interface Props {
     /** Above the bench on a small screen, not beside it. */
     strip?: boolean;
     /** Load the circuit as it was at first. */
     onrestart: () => void;
+    /** Put one way to solve the challenge on the bench. */
+    onshow: () => void;
   }
-  let { strip = false, onrestart }: Props = $props();
+  let { strip = false, onrestart, onshow }: Props = $props();
 
   const scenario = $derived(
     lesson.current?.kind === 'scenario' ? findScenario(lesson.current.id) : undefined,
+  );
+  const challenge = $derived(
+    lesson.current?.kind === 'challenge' ? findChallenge(lesson.current.id) : undefined,
   );
   const read = $derived((scenario?.guide ?? []).flatMap((id) => findEntry(id) ?? []));
 
@@ -29,20 +40,32 @@
   }
 </script>
 
-{#if scenario}
+{#snippet top(icon: 'layers' | 'flag', kind: string, what: string, level?: 1 | 2 | 3)}
+  <header>
+    <Icon name={icon} size={16} />
+    <span class="kind">{kind}</span>
+    {#if level}<Level {level} />{/if}
+    <button
+      class="btn btn-ghost btn-icon btn-sm"
+      aria-label="Hide the {what}"
+      title="Hide (a button on the bench brings it back)"
+      onclick={hide}
+    >
+      <Icon name="minus" size={16} />
+    </button>
+  </header>
+{/snippet}
+
+{#if challenge}
+  <section class="lesson task" class:strip aria-label="Challenge">
+    {@render top('flag', 'Challenge', 'challenge', challenge.level)}
+    {#key challenge.id}
+      <ChallengeTask {challenge} {onrestart} {onshow} />
+    {/key}
+  </section>
+{:else if scenario}
   <section class="lesson" class:strip aria-label="Things to try">
-    <header>
-      <Icon name="layers" size={16} />
-      <span class="kind">Ready-made circuit</span>
-      <button
-        class="btn btn-ghost btn-icon btn-sm"
-        aria-label="Hide the things to try"
-        title="Hide (a button on the bench brings it back)"
-        onclick={hide}
-      >
-        <Icon name="minus" size={16} />
-      </button>
-    </header>
+    {@render top('layers', 'Ready-made circuit', 'things to try')}
     <!-- (A new circuit starts at the top again.) -->
     {#key scenario.id}
       <div class="body scroll">
@@ -84,6 +107,10 @@
     flex-direction: column;
     background: var(--ui-panel);
     border-right: 2px solid var(--c0);
+  }
+  /* The drawer below it can do with a little less. */
+  .task {
+    flex-basis: 58%;
   }
   /* Above the bench, which needs its room. */
   .strip {

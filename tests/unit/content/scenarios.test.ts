@@ -2,16 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { Lab } from '../../../src/content/lab';
 import { linksOf, plain } from '../../../src/content/rich';
 import { findScenario, SCENARIOS } from '../../../src/content/scenarios';
-import {
-  bodyOf,
-  compileNetlist,
-  holesOf,
-  legNet,
-  legsOf,
-  PART_DEFS,
-  PART_TYPES,
-  type Circuit,
-} from '../../../src/engine';
+import { compileNetlist, legNet, legsOf, PART_TYPES, type Circuit } from '../../../src/engine';
+import { expectComplete, expectNeat } from './wiring';
 
 const lab = (id: string, change?: (c: Circuit) => void): Lab => {
   const circuit = findScenario(id)!.circuit();
@@ -74,34 +66,8 @@ describe('ready-made circuits', () => {
 
   describe.each(SCENARIOS.map((s) => [s.id, s] as const))('%s', (id, s) => {
     it('is wired up properly', () => {
-      const c = s.circuit();
-      const nl = compileNetlist(c);
-      expect(nl.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-      // No leg is loose, unless it may be.
-      for (const p of c.parts) {
-        for (const l of legsOf(p)) {
-          if (l.optional) continue;
-          const net = nl.nets[legNet(nl, p.id, l.name)]!;
-          const others = nl.parts.flatMap((q) => q.legs.filter((k) => nl.nets[k.net] === net));
-          expect(others.length, `${id}: ${p.id}.${l.name}`).toBeGreaterThan(1);
-        }
-      }
-      // Every wire ends in a hole or at a leg.
-      const points = new Set(
-        c.parts.flatMap((p) => [...legsOf(p), ...holesOf(p)].map((q) => `${q.x},${q.y}`)),
-      );
-      for (const w of c.wires) for (const end of [w.a, w.b]) expect(points.has(end.join()), id).toBe(true);
-      // Nothing stands on top of something else.
-      const bodies = c.parts
-        .filter((p) => PART_DEFS[p.type]!.category !== 'board' && !['clamp', 'flag'].includes(p.type))
-        .map((p) => ({ id: p.id, r: bodyOf(p) }));
-      for (const a of bodies)
-        for (const b of bodies) {
-          if (a.id >= b.id) continue;
-          const w = Math.min(a.r.x + a.r.w, b.r.x + b.r.w) - Math.max(a.r.x, b.r.x);
-          const h = Math.min(a.r.y + a.r.h, b.r.y + b.r.h) - Math.max(a.r.y, b.r.y);
-          expect(Math.min(w, h), `${id}: ${a.id} and ${b.id}`).toBeLessThan(1.3);
-        }
+      expectComplete(s.circuit(), id);
+      expectNeat(s.circuit(), id);
     });
 
     it('runs without trouble until somebody plays with it', () => {

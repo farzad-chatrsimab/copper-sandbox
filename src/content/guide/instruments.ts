@@ -1,7 +1,8 @@
 /** What you measure with, and what makes the signals to measure. */
 import { formatSI } from '../../engine';
 import { GENERATOR, METER } from '../../engine/parts/models';
-import { A, choice, dial, loose, mat, ohms, R, V, volts } from './figures';
+import { A, R, V } from '../words';
+import { choice, dial, loose, mat, ohms, volts } from './figures';
 import type { GuideEntry } from './types';
 
 export const INSTRUMENTS: GuideEntry[] = [

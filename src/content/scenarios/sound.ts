@@ -5,10 +5,10 @@ import { astable } from './time';
 import type { Scenario } from './types';
 
 /** A speaker below the board, fed by the output of the 555 through a capacitor. */
-function speaker(b: Bench): void {
+export function speaker(b: Bench, label?: string): void {
   b.across('resistor', 'i12', 'i16', { ohms: 47 });
   b.put('electrolytic', 'h16', { farads: 1e-4, volts: 16 });
-  b.beside('speaker', 21, 21, {}, { rot: 2, id: 'speaker' });
+  b.beside('speaker', 21, 21, {}, { rot: 2, id: 'speaker', ...(label ? { label } : {}) });
   b.join('B17', 'speaker.b').join('speaker.a', '_-');
 }
 

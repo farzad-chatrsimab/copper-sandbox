@@ -5,6 +5,7 @@
  */
 import {
   bodyOf,
+  hasName,
   holesOf,
   legName,
   legsOf,
@@ -29,6 +30,8 @@ export interface PartShape {
   body: Rect;
   legs: PlacedLeg[];
   label: string;
+  /** Somebody gave it a name: OUT, not LED1. */
+  named: boolean;
   board: boolean;
 }
 
@@ -84,6 +87,7 @@ export class Scene {
         body: bodyOf(part),
         legs: board ? [] : legsOf(part),
         label: this.labels.get(part.id) ?? part.id,
+        named: hasName(part),
         board,
       };
       this.parts.push(shape);

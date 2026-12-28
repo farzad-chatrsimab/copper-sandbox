@@ -2,12 +2,14 @@
   import { onMount, tick } from 'svelte';
   import type { IconName } from '../assets/icons';
   import { sfx } from '../audio/sfx';
+  import { CHALLENGES } from '../content/challenges';
   import { SCENARIOS } from '../content/scenarios';
   import HeroArt from './components/HeroArt.svelte';
   import Icon from './components/Icon.svelte';
   import { href } from './route';
   import { doc } from './state/doc.svelte';
   import { loadAutosave } from './state/persist';
+  import { progress } from './state/progress.svelte';
   import { settings } from './state/settings.svelte';
 
   interface Item {
@@ -23,6 +25,8 @@
 
   /** The sister app: the same family, one level up from transistors. */
   const SISTER = 'https://farzad-chatrsimab.github.io/silicon-sandbox/';
+
+  const solved = CHALLENGES.filter((c) => c.id in progress.data.solved).length;
 
   const items: Item[] = $derived([
     ...(bench === null
@@ -55,7 +59,14 @@
       blurb: `${SCENARIOS.length} ready-made circuits to play with and rebuild`,
       href: href('scenarios'),
     },
-    { icon: 'flag', title: 'Challenges', blurb: 'Optional puzzles, just for fun', href: href('challenges') },
+    {
+      icon: 'flag',
+      title: 'Challenges',
+      blurb: solved
+        ? `${solved} of ${CHALLENGES.length} puzzles solved`
+        : `${CHALLENGES.length} puzzles, just for fun`,
+      href: href('challenges'),
+    },
     { icon: 'book', title: 'Field Guide', blurb: 'Read about any part or idea', href: href('guide') },
     { icon: 'settings', title: 'Settings', blurb: 'Sound, CRT, colours, motion', href: href('settings') },
   ]);

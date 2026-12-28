@@ -1,5 +1,6 @@
 /** Where the links in lessons lead. */
 import { getContext, setContext } from 'svelte';
+import { findChallenge } from '../content/challenges';
 import { findEntry } from '../content/guide';
 import { findScenario } from '../content/scenarios';
 import { href } from './route';
@@ -22,6 +23,8 @@ export function linkOf(to: string): Link | null {
       return findEntry(id) ? { href: href('guide', [id]), guide: id } : null;
     case 'scenario':
       return findScenario(id) ? { href: href('sandbox', [], { scenario: id }) } : null;
+    case 'challenge':
+      return findChallenge(id) ? { href: href('sandbox', [], { challenge: id }) } : null;
     default:
       return null;
   }

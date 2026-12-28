@@ -1,7 +1,8 @@
 /** What can be built with those ideas: time, switching, amplifying, yes and no. */
 import { findScenario } from '../scenarios';
 import type { Lab } from '../lab';
-import { A, choice, dial, hold, lever, mat, ohms, R, V, W } from './figures';
+import { A, R, V, W } from '../words';
+import { choice, dial, hold, lever, mat, ohms } from './figures';
 import type { GuideEntry, Table } from './types';
 
 /** The circuit of one of the scenarios. */

@@ -2,6 +2,7 @@
   import { sfx } from './audio/sfx';
   import BootScreen from './ui/BootScreen.svelte';
   import PageShell from './ui/components/PageShell.svelte';
+  import Challenges from './ui/pages/Challenges.svelte';
   import Guide from './ui/pages/Guide.svelte';
   import Scenarios from './ui/pages/Scenarios.svelte';
   import { router } from './ui/router.svelte';
@@ -40,9 +41,7 @@
 {:else if router.route.name === 'scenarios'}
   <Scenarios />
 {:else if router.route.name === 'challenges'}
-  <PageShell title="Challenges" subtitle="Optional puzzles, purely for fun.">
-    <p>Challenges are on their way.</p>
-  </PageShell>
+  <Challenges />
 {:else}
   <PageShell title="Open circuit" subtitle="404: no current flows to this address.">
     <p>That page doesn't exist. Somebody forgot to close the loop!</p>

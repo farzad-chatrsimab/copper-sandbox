@@ -10,6 +10,7 @@ export {
   cloneCircuit,
   nextId,
   nextLabel,
+  hasName,
   partLabels,
   circuitIds,
 } from './circuit';

@@ -2,7 +2,8 @@
 import { formatSI } from '../../engine';
 import { BATTERIES } from '../../engine/parts/models';
 import { findScenario } from '../scenarios';
-import { A, choice, dial, lever, loose, mat, ohms, V, volts, W } from './figures';
+import { A, V, W } from '../words';
+import { choice, dial, lever, loose, mat, ohms, volts } from './figures';
 import type { GuideEntry } from './types';
 
 export const BOARDS: GuideEntry[] = [

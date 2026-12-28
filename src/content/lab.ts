@@ -17,7 +17,7 @@ import {
   type SimFrame,
 } from '../engine';
 import type { Diagnostic } from '../engine';
-import { Monitor } from '../engine/diagnose';
+import { explainDamage, Monitor } from '../engine/diagnose';
 import type { Readouts } from '../engine/devices/device';
 import { ledBrightness } from '../engine/parts/models';
 
@@ -26,7 +26,15 @@ export interface Broken {
   damage: Damage;
   /** When (s). */
   time: number;
+  /** What happened, and why. */
+  why: Diagnostic;
 }
+
+/** Longer than this (s) nothing runs without a look at the clock. */
+const SLICE = 1e-3;
+
+/** Some circuits change so quickly that a second of theirs would take minutes here. */
+export class OutOfPatience extends Error {}
 
 export class Lab {
   /** Our own copy: the one on the bench is never touched. */
@@ -38,8 +46,11 @@ export class Lab {
   private nl: Netlist;
   /** What happened during the last run, on average. */
   private last: SimFrame;
+  private readonly deadline: number;
 
-  constructor(circuit: Circuit) {
+  /** `patience`: how long everything may take, in real time (ms). After that, `run` gives up. */
+  constructor(circuit: Circuit, patience = Infinity) {
+    this.deadline = performance.now() + patience;
     this.circuit = cloneCircuit(circuit);
     this.nl = this.compile();
     this.sim = new Simulator(this.nl);
@@ -62,10 +73,10 @@ export class Lab {
 
   /** Let time go by. Readings are about this stretch of time, until the next one. */
   run(seconds: number): this {
-    this.sim.run(seconds);
+    this.pass(seconds);
     for (const e of this.sim.takeEvents()) {
       if (e.kind !== 'damage') continue;
-      this.broken.push({ part: e.part, damage: e.damage, time: e.time });
+      this.broken.push({ part: e.part, damage: e.damage, time: e.time, why: explainDamage(this.sim, e) });
       Object.assign(this.part(e.part).props, e.props);
     }
     this.monitor.look(this.sim);
@@ -152,6 +163,14 @@ export class Lab {
 
   private average(at: string): number {
     return this.last.vAvg[this.net(at)]!;
+  }
+
+  private pass(seconds: number): void {
+    if (this.deadline === Infinity) return this.sim.run(seconds);
+    for (let left = seconds; left > 0; left -= SLICE) {
+      this.sim.run(Math.min(left, SLICE));
+      if (performance.now() > this.deadline) throw new OutOfPatience();
+    }
   }
 
   private compile(): Netlist {

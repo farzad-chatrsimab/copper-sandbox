@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { emptyBench, firstCircuit } from '../../circuits/starters';
+  import { findChallenge } from '../../content/challenges';
   import { findScenario } from '../../content/scenarios';
   import { cloneCircuit, type Circuit, type Diagnostic } from '../../engine';
   import { BenchController } from '../bench/controller.svelte';
@@ -11,6 +12,7 @@
   import { router } from '../router.svelte';
   import { closeUpOf } from '../inside';
   import { doc } from '../state/doc.svelte';
+  import { judge } from '../state/judge.svelte';
   import { problems } from '../state/problems.svelte';
   import { reader } from '../state/reader.svelte';
   import { sim } from '../state/sim.svelte';
@@ -139,11 +141,13 @@
     remix = null;
     reader.close();
     problems.hush();
+    judge.clear();
     lesson.current = bench.lesson;
     lesson.open = true;
     doc.load(bench.circuit, bench.savedId, bench.edited);
-    // The things to try need the room more than the drawer does.
+    // The things to try need the room more than the drawer does. A challenge needs both.
     if (bench.lesson?.kind === 'scenario') drawerOpen = false;
+    else if (bench.lesson && !narrow()) drawerOpen = true;
     void flush();
   }
 
@@ -168,30 +172,37 @@
     else toast('That one could not be read any more.', 'error');
   }
 
-  /** Load a ready-made circuit, with its card. False when there is none of that name. */
-  async function openLesson(query: Record<string, string>): Promise<boolean> {
+  /** Load a ready-made circuit or a challenge, with its card. False when there is none of that name. */
+  async function openLesson(query: Record<string, string>, solved = false): Promise<boolean> {
     const scenario = findScenario(query.scenario);
-    if (!scenario) return false;
-    await open(scenario.circuit(), { lesson: { kind: 'scenario', id: scenario.id } });
-    return true;
+    const challenge = findChallenge(query.challenge);
+    if (scenario) await open(scenario.circuit(), { lesson: { kind: 'scenario', id: scenario.id } });
+    else if (challenge)
+      await open(challenge.bench(solved), { lesson: { kind: 'challenge', id: challenge.id } });
+    return !!(scenario ?? challenge);
   }
 
-  function restartLesson(): void {
+  /** Load it once more, as it was at first or, for a challenge, solved. */
+  function restartLesson(solved = false): void {
     const { kind, id } = lesson.current ?? {};
-    if (kind) void openLesson({ [kind]: id! });
+    if (kind) void openLesson({ [kind]: id! }, solved);
   }
 
   async function loadFromRoute(query: Record<string, string>): Promise<void> {
+    // The link has done its work. (Not before the bench is saved: somebody may reload the page.)
+    const done = async (): Promise<void> => {
+      await flush();
+      if (router.route.query === query) router.go('#/sandbox', true);
+    };
     if (query.new === 'empty' || query.new === 'first') {
       await open(query.new === 'empty' ? emptyBench() : firstCircuit());
-      router.go('#/sandbox', true);
-      return;
+      return done();
     }
     if (query.build) {
       const decoded = decodeCircuit(query.build);
       if (decoded) {
         await open(decoded.circuit);
-        router.go('#/sandbox', true);
+        void done();
         remix = decoded.circuit.name;
         sfx.play('discovery');
         if (decoded.problems.length)
@@ -200,17 +211,15 @@
       }
       toast('That share link is broken or cut short, so it could not be opened.', 'error', 6000);
     }
-    if (query.scenario) {
-      if (await openLesson(query)) {
-        router.go('#/sandbox', true);
-        return;
-      }
-      toast('There is no ready-made circuit of that name. Here is your bench instead.', 'warn', 6000);
+    if (query.scenario || query.challenge) {
+      if (await openLesson(query)) return done();
+      const what = query.scenario ? 'ready-made circuit' : 'challenge';
+      toast(`There is no ${what} of that name. Here is your bench instead.`, 'warn', 6000);
     }
     // No instructions: keep the circuit in memory, or bring back the autosave.
     if (!doc.loads)
       show((await loadAutosave()) ?? { circuit: firstCircuit(), savedId: null, edited: false, lesson: null });
-    if (Object.keys(query).length) router.go('#/sandbox', true);
+    if (Object.keys(query).length) await done();
   }
 
   let lastQuery = '';
@@ -226,11 +235,17 @@
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let saving = $state(false);
+  let saved = Promise.resolve();
 
-  async function flush(): Promise<void> {
+  /** Save now what there is to save. Resolves when it is done. */
+  function flush(): Promise<void> {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = null;
-    if (!doc.dirty) return;
+    if (doc.dirty) saved = save();
+    return saved;
+  }
+
+  async function save(): Promise<void> {
     doc.dirty = false;
     saving = true;
     try {
@@ -274,6 +289,7 @@
     return () => {
       sim.onbreak.delete(broke);
       sim.stop();
+      judge.clear();
       reader.close();
       void flush();
       ctl.cancel();
@@ -411,6 +427,7 @@
   }
 
   const lessonShown = $derived(lesson.open && !!lesson.current);
+  const onChallenge = $derived(lesson.current?.kind === 'challenge');
 
   /** The circuit stays; only its card goes. */
   function endLesson(): void {
@@ -425,6 +442,10 @@
 </script>
 
 <svelte:window onkeydown={onKey} onkeyup={(e) => ctl.keyUp(e)} bind:innerWidth={windowWidth} />
+
+{#snippet lessonPanel(strip: boolean)}
+  <LessonPanel {strip} onrestart={() => restartLesson()} onshow={() => restartLesson(true)} />
+{/snippet}
 
 <div class="sandbox">
   <Topbar
@@ -456,13 +477,13 @@
   <div class="main">
     {#if drawerOpen || (lessonShown && !small)}
       <div class="side left" class:wide={lessonShown && !small}>
-        {#if lessonShown && !small}<LessonPanel onrestart={restartLesson} />{/if}
+        {#if lessonShown && !small}{@render lessonPanel(false)}{/if}
         {#if drawerOpen}<Drawer controller={ctl} onpick={picked} />{/if}
       </div>
     {/if}
     <div class="center">
       <RunBar />
-      {#if lessonShown && small}<LessonPanel strip onrestart={restartLesson} />{/if}
+      {#if lessonShown && small}{@render lessonPanel(true)}{/if}
       <div class="stage">
         {#if benchShown}
           <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
@@ -480,11 +501,12 @@
         {#if lesson.current && !lesson.open}
           <div class="lesson">
             <button class="btn btn-sm" onclick={() => ((lesson.open = true), sfx.play('click'))}>
-              <Icon name="layers" size={16} /> Things to try
+              <Icon name={onChallenge ? 'flag' : 'layers'} size={16} />
+              {onChallenge ? 'The challenge' : 'Things to try'}
             </button>
             <button
               class="btn btn-sm btn-icon"
-              aria-label="Done with the things to try"
+              aria-label="Done with the {onChallenge ? 'challenge' : 'things to try'}"
               title="Done with it"
               onclick={endLesson}
             >
