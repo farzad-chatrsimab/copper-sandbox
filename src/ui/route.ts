@@ -12,10 +12,12 @@
  *   #/guide, #/guide/led     the Field Guide (optionally at an entry)
  *   #/scenarios[/topic]      scenario gallery
  *   #/challenges[/topic]     challenges
+ *   #/discoveries            what there is to discover, and what was discovered so far
  *   #/settings               settings
  */
 
-export type RouteName = 'menu' | 'sandbox' | 'guide' | 'scenarios' | 'challenges' | 'settings' | 'notfound';
+export type RouteName =
+  'menu' | 'sandbox' | 'guide' | 'scenarios' | 'challenges' | 'discoveries' | 'settings' | 'notfound';
 
 export interface Route {
   name: RouteName;
@@ -31,6 +33,7 @@ const NAMES: Record<string, RouteName> = {
   guide: 'guide',
   scenarios: 'scenarios',
   challenges: 'challenges',
+  discoveries: 'discoveries',
   settings: 'settings',
 };
 

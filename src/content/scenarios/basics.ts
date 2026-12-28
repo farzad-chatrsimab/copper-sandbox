@@ -100,6 +100,7 @@ export const BASICS: Scenario[] = [
     try: [
       'Switch the power on: the round button above the bench, or `P`. The dots are the current going round.',
       'Point at the LED, at the resistor, at a wire. The numbers tell you how many volts and amps there are.',
+      "Press **What's happening?** below the bench, and read in words what goes on.",
       'Click the resistor and change its 470 Ω to 1 kΩ: half the current, and less light.',
       'Pull one end of a wire out of its hole. The loop is open, and everything stops at once.',
     ],

@@ -24,7 +24,10 @@ export interface SettingsData {
   currentDots: boolean;
   /** Colour wires and legs by their voltage. */
   voltageColors: boolean;
+  /** Say in words what goes on. */
   narration: boolean;
+  /** Say so when somebody discovers something. */
+  discoveries: boolean;
   minimap: boolean;
   /** Show part labels (R1, LED1) on the bench. */
   labels: boolean;
@@ -44,6 +47,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   currentDots: true,
   voltageColors: true,
   narration: false,
+  discoveries: true,
   minimap: true,
   labels: true,
   resistors: 'box',
@@ -59,6 +63,7 @@ const BOOLEANS = [
   'currentDots',
   'voltageColors',
   'narration',
+  'discoveries',
   'minimap',
   'labels',
   'sideBySide',

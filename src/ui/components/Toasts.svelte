@@ -1,11 +1,19 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   import { toasts } from '../state/toast.svelte';
+
+  interface Props {
+    /** Something bigger to tell, above the messages. */
+    children?: Snippet;
+  }
+  let { children }: Props = $props();
 
   const ICON = { info: 'info', ok: 'check', warn: 'warning', error: 'warning' } as const;
 </script>
 
 <div class="toasts" role="status" aria-live="polite">
+  {@render children?.()}
   {#each toasts.list as t (t.id)}
     <div class="toast {t.kind}">
       <Icon name={ICON[t.kind]} size={16} />
@@ -32,8 +40,8 @@
   .toasts {
     position: fixed;
     left: 50%;
-    /* Clear of the status line and the Problems bar at the bottom of the workbench. */
-    bottom: 76px;
+    /* Clear of the status line and the bars at the bottom of the workbench. */
+    bottom: var(--toasts-bottom, 76px);
     transform: translateX(-50%);
     display: flex;
     flex-direction: column;

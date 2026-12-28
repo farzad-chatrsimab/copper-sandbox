@@ -26,9 +26,16 @@ class ProgressStore {
     return true;
   }
 
-  /** Start over. */
-  forget(what: keyof Progress): void {
-    this.save({ ...this.data, [what]: noProgress()[what] });
+  /** Start over. Returns what there was, for those who think better of it. */
+  forget(what: keyof Progress): Progress {
+    const old = this.data;
+    this.save({ ...old, [what]: noProgress()[what] });
+    return old;
+  }
+
+  /** Don't start over after all. */
+  remember(old: Progress): void {
+    this.add(old);
   }
 
   private add(more: Progress): void {

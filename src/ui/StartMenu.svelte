@@ -3,6 +3,7 @@
   import type { IconName } from '../assets/icons';
   import { sfx } from '../audio/sfx';
   import { CHALLENGES } from '../content/challenges';
+  import { DISCOVERIES } from '../content/story';
   import { SCENARIOS } from '../content/scenarios';
   import HeroArt from './components/HeroArt.svelte';
   import Icon from './components/Icon.svelte';
@@ -11,6 +12,7 @@
   import { loadAutosave } from './state/persist';
   import { progress } from './state/progress.svelte';
   import { settings } from './state/settings.svelte';
+  import { discovered } from './state/story.svelte';
 
   interface Item {
     icon: IconName;
@@ -27,6 +29,7 @@
   const SISTER = 'https://farzad-chatrsimab.github.io/silicon-sandbox/';
 
   const solved = CHALLENGES.filter((c) => c.id in progress.data.solved).length;
+  const found = discovered().length;
 
   const items: Item[] = $derived([
     ...(bench === null
@@ -66,6 +69,14 @@
         ? `${solved} of ${CHALLENGES.length} puzzles solved`
         : `${CHALLENGES.length} puzzles, just for fun`,
       href: href('challenges'),
+    },
+    {
+      icon: 'star',
+      title: 'Discoveries',
+      blurb: found
+        ? `${found} of ${DISCOVERIES.length} found so far`
+        : `${DISCOVERIES.length} things that are worth seeing once`,
+      href: href('discoveries'),
     },
     { icon: 'book', title: 'Field Guide', blurb: 'Read about any part or idea', href: href('guide') },
     { icon: 'settings', title: 'Settings', blurb: 'Sound, CRT, colours, motion', href: href('settings') },

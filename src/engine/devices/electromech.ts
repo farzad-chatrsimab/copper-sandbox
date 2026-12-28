@@ -17,7 +17,7 @@ import {
 } from './device';
 import { CapElement, IndElement, SAVED } from './elements';
 import { G_OPEN, R_CONTACT, Resistor } from './passive';
-import { Cycle } from './wear';
+import { Blinks, Cycle } from './wear';
 
 /**
  * A permanent-magnet DC motor. Electrically: winding resistance in series with a
@@ -157,6 +157,7 @@ export class Relay extends Device {
   energized = false;
   /** Climbs past 1 when the coil has had some current for a while but not enough to pull in. */
   private readonly weak = this.gauge(0.2, 0.05);
+  private readonly blinks = new Blinks(0.5, 0.5);
   private timer = 0;
   private si = -1;
   private sv = -1;
@@ -211,6 +212,7 @@ export class Relay extends Device {
     const i = Math.abs(x[this.coil.k]!);
     const wants = this.energized ? i > DROP_OUT * rated : i >= PULL_IN * rated;
     this.weak.step(!this.energized && i > DROP_OUT * rated ? 2 : 0, info.h);
+    this.blinks.step(this.energized ? 1 : 0, info.h);
     if (wants === this.energized) {
       this.timer = 0;
       return false;
@@ -276,18 +278,25 @@ export class Relay extends Device {
   }
 
   protected override save(): number[] {
-    return [this.energized ? 1 : 0, this.timer, ...this.coil.save(), ...this.cp.save()];
+    return [
+      this.energized ? 1 : 0,
+      this.timer,
+      ...this.coil.save(),
+      ...this.cp.save(),
+      ...this.blinks.save(),
+    ];
   }
 
   protected override load(d: number[]): void {
     this.energized = d[0] === 1;
     this.timer = d[1] ?? 0;
     this.coil.load(d.slice(2, 2 + SAVED));
-    this.cp.load(d.slice(2 + SAVED));
+    this.cp.load(d.slice(2 + SAVED, 2 + 2 * SAVED));
+    this.blinks.load(d.slice(2 + 2 * SAVED));
   }
 
   protected override readouts(x: Float64Array): Readouts {
-    return { energized: this.energized ? 1 : 0, amps: x[this.coil.k] ?? 0 };
+    return { energized: this.energized ? 1 : 0, amps: x[this.coil.k] ?? 0, blinks: this.blinks.hz };
   }
 }
 

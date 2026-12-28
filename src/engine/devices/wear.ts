@@ -98,8 +98,47 @@ export class Gauge {
   }
 }
 
-/** How long a voltage gets to come round again before it counts as steady (s). */
+/** How long something gets to come round again before it counts as steady (s). */
 const FORGET = 5;
+
+/**
+ * Counts how often something goes on and off, such as a light or a relay. Above one limit it is
+ * on, below another it is off again, and what lies between changes nothing.
+ */
+export class Blinks {
+  /** How often it goes on in a second; 0 before it did so twice, and once it has stopped. */
+  hz = 0;
+  private lit = false;
+  /** Time since it last went on (s). */
+  private age = Infinity;
+
+  constructor(
+    private readonly on: number,
+    private readonly off: number,
+  ) {}
+
+  step(x: number, h: number): void {
+    this.age += h;
+    if (!this.lit && x > this.on) {
+      const hz = this.age < 2 * FORGET ? 1 / this.age : 0;
+      // One time round is a little off, because of the steps time is taken in.
+      this.hz = Math.abs(hz - this.hz) < 0.05 * this.hz ? this.hz + (hz - this.hz) * 0.2 : hz;
+      this.lit = true;
+      this.age = 0;
+    } else if (this.lit && x < this.off) this.lit = false;
+    if (this.hz && this.age > 2.5 / this.hz) this.hz = 0;
+  }
+
+  save(): number[] {
+    return [this.hz, this.lit ? 1 : 0, this.age];
+  }
+
+  load(d: number[]): void {
+    this.hz = d[0] ?? 0;
+    this.lit = d[1] === 1;
+    this.age = d[2] ?? Infinity;
+  }
+}
 
 /**
  * Follows a voltage that goes up and down: the lowest and the highest it gets, its average, and

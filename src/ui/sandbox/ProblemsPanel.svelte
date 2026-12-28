@@ -90,8 +90,9 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    height: 30px;
-    padding: 0 10px;
+    height: 32px;
+    /* (There may be something beside it.) */
+    padding: 0 var(--bar-right, 10px) 0 10px;
     background: none;
     border: 0;
     color: var(--ui-text);

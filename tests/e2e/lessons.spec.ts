@@ -76,6 +76,7 @@ test('the start menu leads back to the bench', async ({ page }) => {
   const menu = page.getByRole('navigation', { name: 'Start menu' });
   await expect(menu.getByRole('link').first()).toContainText('First circuit');
   await page.goto('./#/sandbox?scenario=organ');
+  await expect(title(page)).toHaveText('A tiny organ');
   await expect(page.getByText('Autosaved')).toBeVisible({ timeout: 5000 });
   await page.goto('./#/menu');
   await expect(menu.getByRole('link').first()).toContainText('Back to your bench: A tiny organ');

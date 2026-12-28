@@ -36,9 +36,9 @@
   const segs = $derived(sim.live ? segments(doc.scene, sim.live) : []);
   const burning = $derived(sim.live ? smoking(doc.scene, sim.live) : []);
 
-  /** What the pointer is on in the schematic or among the charges. */
+  /** What the pointer is on in the schematic, among the charges or in the narrator's words. */
   const lit = $derived.by(() => {
-    if (pointed.from !== 'diagram') return null;
+    if (!pointed.from || pointed.from === 'bench') return null;
     const nl = doc.netlist;
     const net = nl && findNet(nl, pointed.net);
     if (!nl || net === null) return { part: pointed.part, strips: [], wires: new Set<string>() };

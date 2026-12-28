@@ -31,7 +31,7 @@ import {
 } from './device';
 import { CapElement, Junction, SAVED, SeriesDiode } from './elements';
 import { G_OPEN, R_MELTED } from './passive';
-import type { Gauge } from './wear';
+import { Blinks, type Gauge } from './wear';
 
 /** The electrical model of a two-leg junction part. */
 export function diodeModelFor(type: string, props: Props): DiodeModel {
@@ -77,6 +77,8 @@ export class Diode extends Device {
   /** Forward current as a fraction of the most an LED is made for. */
   private readonly bright = this.gauge(0.05, 2);
   private readonly backwards = this.gauge(0.3, 0.1);
+  /** How often an LED lights up (its current in A). */
+  private readonly blinks = new Blinks(5e-4, 1e-4);
   /** How long it has conducted since it was wired up like this (s), see {@link PROOF}. */
   private worked = 0;
 
@@ -131,7 +133,10 @@ export class Diode extends Device {
   override accept(x: Float64Array, info: StepInfo): boolean {
     if (info.h > 0 && !this.damage) {
       const i = this.current(x);
-      if (this.type === 'led') this.bright.step(Math.max(0, i) / LED_MAX_CURRENT, info.h);
+      if (this.type === 'led') {
+        this.bright.step(Math.max(0, i) / LED_MAX_CURRENT, info.h);
+        this.blinks.step(i, info.h);
+      }
       if (i > 1e-4) this.worked = Math.min(PROOF, this.worked + info.h);
       const against = this.worked < PROOF ? Math.max(0, -this.vak(x)) : 0;
       this.backwards.step(against / BACKWARDS, info.h);
@@ -177,16 +182,18 @@ export class Diode extends Device {
   }
 
   protected override save(): number[] {
-    return [this.j.vd, this.worked];
+    return [this.j.vd, this.worked, ...this.blinks.save()];
   }
 
   protected override load(d: number[]): void {
     this.j.vd = d[0] ?? 0;
     this.worked = d[1] ?? 0;
+    this.blinks.load(d.slice(2));
   }
 
   protected override readouts(x: Float64Array): Readouts {
-    return { amps: this.current(x), volts: this.vak(x) };
+    const all = { amps: this.current(x), volts: this.vak(x) };
+    return this.type === 'led' ? { ...all, blinks: this.damage ? 0 : this.blinks.hz } : all;
   }
 }
 

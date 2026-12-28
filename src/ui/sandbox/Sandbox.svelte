@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { emptyBench, firstCircuit } from '../../circuits/starters';
   import { findChallenge } from '../../content/challenges';
@@ -21,15 +21,18 @@
   import { decodeCircuit } from '../state/share';
   import { toast } from '../state/toast.svelte';
   import { settings } from '../state/settings.svelte';
+  import { story } from '../state/story.svelte';
   import { DiagramController } from '../views/diagram.svelte';
   import ChargesView from '../views/ChargesView.svelte';
   import SchematicView from '../views/SchematicView.svelte';
   import BenchCanvas from './BenchCanvas.svelte';
   import CircuitsDialog from './CircuitsDialog.svelte';
   import CloseUpDock from './CloseUpDock.svelte';
+  import DiscoveryCard from './DiscoveryCard.svelte';
   import Drawer from './Drawer.svelte';
   import Inspector from './Inspector.svelte';
   import LessonPanel from './LessonPanel.svelte';
+  import Narration from './Narration.svelte';
   import ProblemsPanel from './ProblemsPanel.svelte';
   import ReaderDialog from './ReaderDialog.svelte';
   import ShareDialog from './ShareDialog.svelte';
@@ -119,6 +122,39 @@
     if (next !== 'bench' && !settings.data.sideBySide) ctl.cancel();
     view = next;
     pane = next === 'bench' ? 'bench' : 'diagram';
+  }
+
+  // ------------------------------------------------------------ what goes on, and what there is to see
+
+  const narration = $derived(settings.data.narration);
+  let stripHeight = $state(0);
+
+  // One look at the bench for every picture that the simulation sends.
+  $effect(() => {
+    void sim.live;
+    void narration;
+    untrack(() => story.look());
+  });
+
+  const telling = $derived(narration && !!sim.live);
+  $effect(() => {
+    if (!telling) return;
+    const timer = setInterval(() => story.wait(), 200);
+    return () => clearInterval(timer);
+  });
+
+  // Two discoveries are about looking.
+  $effect(() => {
+    if (sim.live && view === 'charges') untrack(() => story.discover('charges'));
+  });
+  $effect(() => {
+    if (sim.live && inside) untrack(() => story.discover('inside'));
+  });
+
+  /** The T key, and the button that asks what is happening. */
+  function toggleNarration(): void {
+    settings.data.narration = !narration;
+    sfx.play('click');
   }
 
   function openInspector(): void {
@@ -368,6 +404,11 @@
       look(other.id);
       return;
     }
+    // (A button that was just clicked has no use for these letters.)
+    if (!mod && !e.altKey && pageKey(e.key)) {
+      e.preventDefault();
+      return;
+    }
     // The other keys are for the view that has the focus (or for the page when nothing has).
     const canvas = target.tagName === 'CANVAS' ? target : null;
     const on = canvas?.closest('.bench') ? ctl : canvas?.closest('.diagram') ? diagram : null;
@@ -377,21 +418,20 @@
       if (e.key === 'Escape' && (ctl.placing || ctl.wiring)) ctl.cancel();
       return;
     }
-    if (!mod && !e.altKey && simKey(e.key)) {
-      e.preventDefault();
-      return;
-    }
-    if (!mod && !e.altKey && e.key.toLowerCase() === 'i') {
-      e.preventDefault();
-      toggleInside();
-      return;
-    }
     if ((on ?? active).keyDown(e)) e.preventDefault();
   }
 
-  /** Power and time keys: P power, K pause, . step, , step back. */
-  function simKey(key: string): boolean {
+  /** The keys for the whole page: P power, K pause, . step, , step back, I inside, T tell. */
+  function pageKey(key: string): boolean {
     switch (key) {
+      case 'i':
+      case 'I':
+        toggleInside();
+        return true;
+      case 't':
+      case 'T':
+        toggleNarration();
+        return true;
       case 'p':
       case 'P':
         sim.togglePower();
@@ -447,7 +487,8 @@
   <LessonPanel {strip} onrestart={() => restartLesson()} onshow={() => restartLesson(true)} />
 {/snippet}
 
-<div class="sandbox">
+<!-- (The messages leave the narrator's words free.) -->
+<div class="sandbox" style:--toasts-bottom={narration ? `${76 + stripHeight}px` : null}>
   <Topbar
     controller={ctl}
     view={active}
@@ -515,13 +556,27 @@
           </div>
         {/if}
       </div>
+      {#if narration}
+        <Narration onfocus={focusOn} bind:height={stripHeight} />
+      {/if}
       {#if bigScope}
         <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
       {/if}
       {#if inside}
         <CloseUpDock id={inside} onclose={() => lookInside(null)} />
       {/if}
-      <ProblemsPanel controller={ctl} onfocus={focusOn} />
+      <div class="checks">
+        <ProblemsPanel controller={ctl} onfocus={focusOn} />
+        <button
+          class="btn btn-sm ask"
+          aria-pressed={narration}
+          aria-label="What's happening?"
+          title="Read in words what goes on while the power is on (T)"
+          onclick={toggleNarration}
+        >
+          <Icon name="speech" size={16} /> <span class="words">What's happening?</span>
+        </button>
+      </div>
     </div>
     {#if inspectorOpen}
       <div class="side right">
@@ -561,7 +616,11 @@
   />
   <ShareDialog open={dialog === 'share'} onclose={() => (dialog = null)} />
   <ReaderDialog />
-  <Toasts />
+  <Toasts>
+    {#if story.shown}
+      {#key story.shown}<DiscoveryCard found={story.shown} small={windowWidth < 600} />{/key}
+    {/if}
+  </Toasts>
 </div>
 
 <style>
@@ -624,6 +683,18 @@
   .side.right {
     width: 312px;
   }
+  .checks {
+    --bar-right: 176px;
+    position: relative;
+  }
+  .ask {
+    position: absolute;
+    top: 3px;
+    right: 6px;
+  }
+  .ask[aria-pressed='true'] {
+    --btn-fg: var(--ui-accent);
+  }
   .lesson {
     position: absolute;
     top: 8px;
@@ -650,6 +721,14 @@
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  @media (max-width: 600px) {
+    .checks {
+      --bar-right: 44px;
+    }
+    .words {
+      display: none;
+    }
   }
   @media (max-width: 900px) {
     .stage {

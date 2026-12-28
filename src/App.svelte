@@ -3,6 +3,7 @@
   import BootScreen from './ui/BootScreen.svelte';
   import PageShell from './ui/components/PageShell.svelte';
   import Challenges from './ui/pages/Challenges.svelte';
+  import Discoveries from './ui/pages/Discoveries.svelte';
   import Guide from './ui/pages/Guide.svelte';
   import Scenarios from './ui/pages/Scenarios.svelte';
   import { router } from './ui/router.svelte';
@@ -42,6 +43,8 @@
   <Scenarios />
 {:else if router.route.name === 'challenges'}
   <Challenges />
+{:else if router.route.name === 'discoveries'}
+  <Discoveries />
 {:else}
   <PageShell title="Open circuit" subtitle="404: no current flows to this address.">
     <p>That page doesn't exist. Somebody forgot to close the loop!</p>

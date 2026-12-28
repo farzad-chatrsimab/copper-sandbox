@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { times } from '../../content/story/phrases';
   import { formatSI, legName, type PartInstance } from '../../engine';
   import { ampsText as showAmps, clampedWire, NO_AMPS, wireAmps } from '../bench/live';
   import { NO_WATTS, voltsText } from '../bench/readings';
@@ -48,6 +49,7 @@
     most: { label: 'This light lets through about', show: (v) => formatSI(v, 'A') },
     vds: { label: 'Drain to source', show: (v) => formatSI(v, 'V') },
     phase: null, // the dot on its little screen
+    blinks: { label: 'Goes on and off', show: (v) => times(v) },
     hz: { label: 'Its note', show: (v) => (v ? formatSI(v, 'Hz') : 'Silent') },
     loud: { label: 'Loudness', show: (v) => `${Math.round(v * 100)} %` },
     square: null,
@@ -99,7 +101,7 @@
     }
     for (const [k, v] of Object.entries(live.frame.readouts[part.id] ?? {})) {
       const spec = READOUTS[k];
-      if (spec === null || !Number.isFinite(v)) continue;
+      if (spec === null || !Number.isFinite(v) || (k === 'blinks' && !v)) continue;
       if (spec) out.push({ label: spec.label, value: spec.show(v) });
     }
     const watts = sim.power(part.id);

@@ -1,7 +1,36 @@
 <script lang="ts">
   import { sfx } from '../audio/sfx';
+  import { CHALLENGES } from '../content/challenges';
   import { THEMES, THEME_IDS } from '../styles/palette';
+  import { progress } from './state/progress.svelte';
+  import type { Progress } from './state/progress-data';
   import { settings } from './state/settings.svelte';
+  import { discovered } from './state/story.svelte';
+
+  /** What was just forgotten, for as long as this page is open. */
+  let old = $state.raw<Partial<Record<keyof Progress, Progress>>>({});
+
+  const known = $derived([
+    { what: 'found', count: discovered().length, one: 'discovery', many: 'discoveries' },
+    {
+      what: 'solved',
+      count: CHALLENGES.filter((c) => c.id in progress.data.solved).length,
+      one: 'solved challenge',
+      many: 'solved challenges',
+    },
+  ] as const);
+
+  function forget(what: keyof Progress): void {
+    old = { ...old, [what]: progress.forget(what) };
+    sfx.play('click');
+  }
+
+  function remember(what: keyof Progress): void {
+    const { [what]: before, ...rest } = old;
+    if (before) progress.remember(before);
+    old = rest;
+    sfx.play('click');
+  }
 
   function seg<T extends string>(key: 'motion' | 'flow' | 'resistors', value: T): void {
     (settings.data as unknown as Record<string, unknown>)[key] = value;
@@ -101,10 +130,33 @@
         </button>
       {/each}
     </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Learning</legend>
     <label class="row">
       <input type="checkbox" bind:checked={settings.data.narration} />
-      <span>"What's happening?" narration while the power is on</span>
+      <span>What's happening? Say it in words while the power is on</span>
     </label>
+    <label class="row">
+      <input type="checkbox" bind:checked={settings.data.discoveries} />
+      <span>Tell me when I discover something</span>
+    </label>
+    {#each known as k (k.what)}
+      {#if old[k.what]}
+        <div class="row">
+          <span class="muted">All {k.many} are forgotten.</span>
+          <button class="btn btn-sm" onclick={() => remember(k.what)}>Bring them back</button>
+        </div>
+      {:else if k.count}
+        <div class="row">
+          <span>{k.count} {k.count === 1 ? k.one : k.many} so far</span>
+          <button class="btn btn-sm" onclick={() => forget(k.what)}>
+            Forget {k.count === 1 ? 'it' : 'them'}, and start again
+          </button>
+        </div>
+      {/if}
+    {/each}
   </fieldset>
 
   <fieldset>
@@ -162,6 +214,9 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+  }
+  label.row {
+    flex-wrap: nowrap;
   }
   .row.end {
     justify-content: flex-end;
