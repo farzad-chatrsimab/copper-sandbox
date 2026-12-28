@@ -12,6 +12,7 @@ import {
   BULBS,
   DIODES,
   FUSES,
+  GENERATOR,
   LED_MAX_CURRENT,
   LED_RATED_CURRENT,
   LEDS,
@@ -34,7 +35,17 @@ import {
   regulatorStarved,
   solar,
 } from './chips';
-import { f, hot, outlook, resistorAt, share, type Explain, type Explanation } from './common';
+import {
+  f,
+  hot,
+  outlook,
+  resistorAt,
+  share,
+  swing,
+  swinging,
+  type Explain,
+  type Explanation,
+} from './common';
 import { generatorLoaded, meterFuse, meterLive, THROUGH } from './instruments';
 import { busiest, followCurrent, inSeries, sideBySide } from './trace';
 import { EXTRA, type Change, type Harm } from './whatif';
@@ -127,8 +138,10 @@ const backwards: Explain = (c, code) => {
       p.legs[1]!.net === a,
   );
   if (pair) return null;
+  const [plus, minus] = c.part.legs.map((l) => l.name) as [string, string];
+  // On a wave its turn comes.
+  if (swinging(c, plus, minus)) return null;
   const t = c.scene.try([{ part: c.id, flip: true }]);
-  const plus = c.part.legs[0]!.name;
   const works = (t.now() && t.amps(c.id, plus) > 1e-4) || (t.settle() && t.amps(c.id, plus) > 1e-4);
   if (!works) return null;
   const lamp = isLed(c.part);
@@ -626,14 +639,54 @@ const transistor: Explain = (c, code) => {
 /** The voltage ratings electrolytics come in. */
 const CAP_VOLTS = [6.3, 10, 16, 25, 50];
 
+/** The next rating up that has something to spare, if it needs one. */
+const higherThan = (rated: number, volts: number): number | undefined =>
+  volts > rated ? CAP_VOLTS.find((v) => v >= volts * 1.25) : undefined;
+
+const BOILS = 'lets current through, and boils the liquid inside';
+
+/** An electrolytic on a wave: however it sits, it is the wrong way round half of the time. */
+const onWaves = (c: Case, source: CompiledPart): Explanation => {
+  // A wave of the same size that stays on one side of 0 V, as far as the generator can.
+  const vpp = Math.min(Number(source.props.vpp), GENERATOR.peak);
+  const lifted = [vpp / 2, -vpp / 2]
+    .map((offset) => ({ vpp, offset }))
+    .find((props) => Math.min(...swing(c, source.id, '+', '-', props)) > -0.1);
+  const most = lifted ? Math.max(...swing(c, source.id, '+', '-', lifted)) : 0;
+  const volts = higherThan(f(c, 'rated'), most);
+  const between = lifted && (lifted.offset > 0 ? `from 0 to ${V(vpp)}` : `from ${V(-vpp)} to 0`);
+  return {
+    title: c.say(`${c.name} popped`, `${c.name} is in backwards half of the time`),
+    detail:
+      `${source.label} pushes now one way and now the other${c.say('', `, and just now ${V(f(c, 'volts'))} are the wrong way across it`)}. ` +
+      `The film of insulation in an electrolytic only holds one way round. Backwards it breaks down, ${BOILS}${c.say(' until the top bursts.', '.')}`,
+    fix:
+      `Turning it round won't help. To make something steady out of the waves, put a bridge rectifier in front of it: its + stays +, whichever way ${source.label} pushes. ` +
+      `If the waves are a signal, ${between ? `let ${source.label} go ${between}, or ` : ''}use a ceramic capacitor: those work either way round.`,
+    actions: [
+      { kind: 'place', label: 'Get a bridge rectifier', type: 'bridge', props: {} },
+      ...(lifted
+        ? [
+            c.change(`Let ${source.label} go ${between}`, [
+              { part: source.id, props: lifted },
+              ...(volts ? [{ part: c.id, props: { volts } }] : []),
+            ]),
+          ]
+        : []),
+    ],
+  };
+};
+
 const electrolytic: Explain = (c) => {
   const volts = f(c, 'volts');
   const rated = f(c, 'rated');
   const wrong = f(c, 'wrong') === 1;
+  const source = wrong ? swinging(c, '+', '-') : undefined;
+  if (source) return onWaves(c, source);
   // What it would get the right way round, once everything has settled.
   const t = c.scene.try(wrong ? [{ part: c.id, flip: true }] : []);
   const gets = t.settle() ? Math.max(volts, t.volts(c.id, '+', '-')) : volts;
-  const higher = gets > rated ? CAP_VOLTS.find((v) => v >= gets * 1.25) : undefined;
+  const higher = higherThan(rated, gets);
   const actions: FixAction[] = [];
   const label = [
     ...(wrong ? [`Turn ${c.name} round`] : []),
@@ -645,14 +698,13 @@ const electrolytic: Explain = (c) => {
         { part: c.id, ...(wrong ? { flip: true } : {}), ...(higher ? { props: { volts: higher } } : {}) },
       ]),
     );
-  const boil = `lets current through, and boils the liquid inside`;
   return {
     title: c.say(`${c.name} popped`, wrong ? `${c.name} is in backwards` : `${c.name} gets too many volts`),
     detail: wrong
-      ? `It ${c.say('was', 'is')} in backwards, with ${V(volts)} the wrong way across it. The film of insulation in an electrolytic only holds one way round. Backwards it breaks down, ${boil}${c.say(' until the top bursts.', '.')}`
+      ? `It ${c.say('was', 'is')} in backwards, with ${V(volts)} the wrong way across it. The film of insulation in an electrolytic only holds one way round. Backwards it breaks down, ${BOILS}${c.say(' until the top bursts.', '.')}`
       : `It ${c.say('got', 'gets')} ${V(volts)}, and it is made for ${V(rated)}. ${
           c.broken || volts > rated * 1.25
-            ? `Its film of insulation breaks down, ${boil}${c.say(' until the top bursts.', '.')}`
+            ? `Its film of insulation breaks down, ${BOILS}${c.say(' until the top bursts.', '.')}`
             : 'A little more and its film of insulation gives way.'
         }`,
     fix:

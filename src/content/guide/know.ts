@@ -123,6 +123,7 @@ export const KNOW: GuideEntry[] = [
       - **The surroundings.** There is no hum from the mains and no radio. An LED next to a light sensor doesn't shine on it: how bright it is, you decide.
       - **What heat does to values.** Parts warm up and burn. But apart from light bulbs, only the ones made to feel the temperature change their values with it.
       - **The insides of chips.** They behave like the real ones at their legs, but there are no transistors in there.
+      - **Too much at an input.** The inputs of a chip put up with any voltage here, and so does the base of a transistor the wrong way round. Real ones break: stay between 0 V and the supply.
       - **Bounce.** Real switches chatter for a few thousandths of a second. These don't.`,
     analogy: `A flight simulator. It is good enough to learn how to fly, and you can crash as often as you like. It just doesn't smell of kerosene.`,
     hood: `

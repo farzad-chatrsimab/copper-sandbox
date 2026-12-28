@@ -173,7 +173,12 @@ export class LedArray extends Device {
     const against = Math.max(...this.lights.map((l) => -this.volts(x, l)));
     return [
       overCurrent('lights-overdriven', this.lights[worst]!.bright, { ...facts, amps }, LED_MAX_CURRENT),
-      { code: 'lights-backwards', ratio: this.backwards.value, now: true, facts: { volts: against } },
+      {
+        code: 'lights-backwards',
+        ratio: this.backwards.value,
+        now: true,
+        facts: { volts: against, common: this.common },
+      },
     ];
   }
 

@@ -14,7 +14,7 @@ import {
 } from '../parts/models';
 import type { FixAction } from '../types';
 import type { Case } from './case';
-import { f, hot, outlook, resistorAt, share, type Explain } from './common';
+import { f, hot, outlook, resistorAt, share, swinging, type Explain } from './common';
 import { A, V, W, an } from './words';
 
 // ------------------------------------------------------------------ lights with several LEDs
@@ -58,11 +58,16 @@ export const lights: Explain = (c) => {
   };
 };
 
-export const lightsBackwards: Explain = (c) => ({
-  title: `${c.name} is connected the wrong way round`,
-  detail: `Its common leg is ${V(f(c, 'volts'))} above another leg. The lights in it share their −, and an LED only lets current through from + to −, so they stay dark.`,
-  fix: 'Connect its common leg to − and the other legs to +, each through its own resistor.',
-});
+export const lightsBackwards: Explain = (c) => {
+  // On a wave they get their turn.
+  const common = c.part.legs[f(c, 'common')]!.name;
+  if (c.part.legs.some((l) => l.name !== common && swinging(c, l.name, common))) return null;
+  return {
+    title: `${c.name} is connected the wrong way round`,
+    detail: `Its common leg is ${V(f(c, 'volts'))} above another leg. The lights in it share their −, and an LED only lets current through from + to −, so they stay dark.`,
+    fix: 'Connect its common leg to − and the other legs to +, each through its own resistor.',
+  };
+};
 
 // ------------------------------------------------------------------ parts around chips
 
@@ -127,13 +132,25 @@ function volts(c: Case, to: number): FixAction[] {
   return [c.change(`Set ${ps.label} to ${V(to)}`, [{ part: ps.id, props: { volts: to } }])];
 }
 
+/** The function generator that a chip gets its power from, if it goes both ways. */
+const waves = (c: Case): CompiledPart | undefined => swinging(c, ...POWER_LEGS[c.part.type]!);
+
+const steady = (source: CompiledPart): string =>
+  `A chip needs steady volts. Power it from a battery, and let ${source.label} only make the signal.`;
+
 const backwards: Explain = (c) => {
   const { type } = c.part;
   const [plus, minus] = POWER_LEGS[type]!.map((l) => legLabel(c.part, l));
+  const source = waves(c);
   return {
-    title: c.say(`${c.name} burned out`, `${c.name} gets its power backwards`),
-    detail: `Its − supply leg ${c.say('was', 'is')} ${V(f(c, 'volts'))} above its + one. That way round a chip is little more than a diode: current ${c.say('rushed', 'rushes')} straight through it and ${c.say('cooked it', 'cooks it')}.`,
-    fix: `Swap its supply: "${plus}" belongs at + and "${minus}" at −.`,
+    title: c.say(
+      `${c.name} burned out`,
+      `${c.name} gets its power backwards${source ? ' half of the time' : ''}`,
+    ),
+    detail:
+      (source ? `${source.label} pushes now one way and now the other. ` : '') +
+      `Its − supply leg ${c.say('was', 'is')} ${V(f(c, 'volts'))} above its + one${source ? c.say(' just then', ' just now') : ''}. That way round a chip is little more than a diode: current ${c.say('rushed', 'rushes')} straight through it and ${c.say('cooked it', 'cooks it')}.`,
+    fix: source ? steady(source) : `Swap its supply: "${plus}" belongs at + and "${minus}" at −.`,
   };
 };
 
@@ -161,10 +178,11 @@ const weak: Explain = (c) => {
   const m = chipModel(c.part.type, c.part.props.model)!;
   const good = Math.ceil(m.vmin + 0.5);
   const set = volts(c, good);
+  const source = waves(c);
   return {
     title: `${c.name} doesn't get enough volts`,
     detail: `It gets ${V(f(c, 'volts'))}, and ${an(m.name)} needs at least ${V(m.vmin)} to work properly.`,
-    fix: `Give it ${V(m.vmin)} or more.`,
+    fix: source ? steady(source) : `Give it ${V(m.vmin)} or more.`,
     ...(set.length ? { actions: set } : {}),
   };
 };

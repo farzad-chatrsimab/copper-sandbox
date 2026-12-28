@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { CircuitBuilder } from '../../../src/engine/builder';
-import { explainDamage, Monitor } from '../../../src/engine/diagnose';
+import { applyChange, explainDamage, Monitor } from '../../../src/engine/diagnose';
 import { autoset, COLUMNS, meterDisplay, signalOf, type Trace } from '../../../src/engine/instruments';
 import { compileNetlist } from '../../../src/engine/netlist';
 import { METER } from '../../../src/engine/parts/models';
-import type { Simulator } from '../../../src/engine/sim/simulator';
-import type { Diagnostic, Props } from '../../../src/engine/types';
+import { Simulator } from '../../../src/engine/sim/simulator';
+import type { Circuit, Diagnostic, Props } from '../../../src/engine/types';
 import { ideal, simulate } from './helpers';
 
 /** What the multimeter shows, as one text. */
@@ -470,6 +470,87 @@ describe('advice for circuits with a function generator', () => {
     // 10 V at the top, about 1.9 V for the LED and 50 Ω inside: (10 − 1.9) / 20 mA − 50 Ω.
     expect(ohms).toBeGreaterThanOrEqual(330);
     expect(ohms).toBeLessThanOrEqual(430);
+  });
+
+  /** What it says about a part on a generator within so many seconds, breakages and all. */
+  const told = (type: string, props: Props, waves: Props, legs: [string, string], seconds = 3) => {
+    const b = new CircuitBuilder();
+    b.part('generator', 0, 0, waves, { id: 'fg' });
+    b.part(type, 20, 0, props, { id: 'x' });
+    b.connect('fg', '+', 'x', legs[0]).connect('fg', '-', 'x', legs[1]);
+    const watch = (circuit: Circuit): Diagnostic[] => {
+      const sim = new Simulator(compileNetlist(circuit));
+      const m = new Monitor();
+      const said = new Map<string, Diagnostic>();
+      while (sim.t < seconds) {
+        sim.run(1 / 30);
+        for (const e of sim.takeEvents()) if (e.kind === 'damage') said.set(e.code, explainDamage(sim, e));
+        m.look(sim);
+        for (const d of m.list) if (d.parts?.includes('x')) said.set(d.code, d);
+      }
+      return [...said.values()];
+    };
+    return { circuit: b.circuit, watch, said: watch(b.circuit) };
+  };
+
+  it.each([
+    [{ hz: 50, vpp: 20 }, 16, ['+', '-'], 'Let FG1 go from 0 to 10 V'],
+    [{ hz: 0.5, vpp: 20 }, 6.3, ['+', '-'], 'Let FG1 go from 0 to 10 V'],
+    [{ hz: 2, vpp: 6 }, 16, ['-', '+'], 'Let FG1 go from −6 V to 0'],
+  ] as const)('an electrolytic on waves %j can be turned round for ever', (waves, volts, legs, label) => {
+    const { circuit, watch, said } = told(
+      'electrolytic',
+      { farads: 1e-5, volts },
+      waves,
+      legs as unknown as [string, string],
+    );
+    const d = said.find((q) => q.code === 'cap-backwards')!;
+    expect(d.title).toBe('C1 is in backwards half of the time');
+    expect(d.fix).toMatch(/^Turning it round won't help\. .* bridge rectifier/);
+    expect(d.actions!.map((a) => a.label)).toEqual(['Get a bridge rectifier', label]);
+    // The change that it offers really cures it, a rating that is too low included.
+    const [, change] = d.actions!;
+    if (change?.kind !== 'change') throw new Error('no change');
+    for (const c of change.changes) {
+      const at = circuit.parts.findIndex((p) => p.id === c.part);
+      circuit.parts[at] = applyChange(circuit.parts[at]!, c);
+    }
+    expect(watch(circuit).map((q) => q.title)).toEqual([]);
+  });
+
+  it('a steady voltage the wrong way round is another matter', () => {
+    const { said } = told('electrolytic', { farads: 1e-5 }, { vpp: 1, offset: -6 }, ['+', '-']);
+    expect(said[0]).toMatchObject({ code: 'cap-backwards', title: 'C1 is in backwards' });
+    expect(said[0]!.actions).toMatchObject([{ kind: 'change', changes: [{ part: 'x', flip: true }] }]);
+  });
+
+  it("a chip can't live on waves", () => {
+    const legs: [string, string] = ['v+', 'v-'];
+    const { said } = told('opamp', {}, { hz: 1, vpp: 20 }, legs);
+    const d = said.find((q) => q.code === 'chip-backwards')!;
+    expect(d.title).toBe('U1 gets its power backwards half of the time');
+    expect(d.fix).toBe(
+      'A chip needs steady volts. Power it from a battery, and let FG1 only make the signal.',
+    );
+    const steady = told('opamp', {}, { vpp: 0, offset: -5 }, legs).said;
+    expect(steady.find((q) => q.code === 'chip-backwards')).toMatchObject({
+      title: 'U1 gets its power backwards',
+      fix: 'Swap its supply: "Plus supply (+) (pin 8)" belongs at + and "Minus supply (−) (pin 4)" at −.',
+    });
+  });
+
+  it("a light on slow waves isn't in backwards: its turn comes", () => {
+    const waves = { hz: 0.1, vpp: 6 };
+    const steady = { vpp: 0, offset: 3 };
+    for (const [type, legs] of [
+      ['led', ['k', 'a']],
+      ['buzzer', ['-', '+']],
+      ['rgb', ['com', 'r']],
+    ] as [string, [string, string]][]) {
+      const codes = (props: Props) => told(type, {}, props, legs, 2).said.map((d) => d.code);
+      expect(codes(waves), type).toEqual([]);
+      expect(codes(steady), type).toEqual([type === 'rgb' ? 'lights-backwards' : 'backwards']);
+    }
   });
 
   it('says when it is asked to power something', () => {
