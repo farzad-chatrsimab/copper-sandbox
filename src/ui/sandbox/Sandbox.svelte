@@ -295,6 +295,14 @@
     if (Object.keys(query).length) await done();
   }
 
+  /**
+   * Fetching the bench from the browser's storage takes a moment. Until then there is nothing to
+   * see: an empty bench would say "drag a part here", and somebody might even do it. (Should the
+   * storage never answer, that is better than nothing.)
+   */
+  let waited = $state(false);
+  const ready = $derived(doc.loads > 0 || waited);
+
   let lastQuery = '';
   $effect(() => {
     const q = router.route.query;
@@ -349,12 +357,14 @@
   onMount(() => {
     sim.start();
     sim.onbreak.add(broke);
+    const patience = setTimeout(() => (waited = true), 1500);
     const hide = () => {
       if (document.visibilityState === 'hidden') void flush();
     };
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', hide);
     return () => {
+      clearTimeout(patience);
       sim.onbreak.delete(broke);
       sim.stop();
       judge.clear();
@@ -565,14 +575,14 @@
       {#if lessonShown && !beside}{@render lessonPanel(true)}{/if}
       <div class="work">
         <div class="stage">
-          {#if benchShown}
+          {#if ready && benchShown}
             <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
           {/if}
-          {#if view === 'schematic'}
+          {#if ready && view === 'schematic'}
             <div class="pane" onfocusin={() => (pane = 'diagram')}>
               <SchematicView controller={drawings.schematic} />
             </div>
-          {:else if view === 'charges'}
+          {:else if ready && view === 'charges'}
             <div class="pane" onfocusin={() => (pane = 'diagram')}>
               <ChargesView controller={drawings.charges} />
             </div>

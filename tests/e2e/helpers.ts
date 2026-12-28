@@ -17,7 +17,7 @@ export const hint = (page: Page) => page.locator('footer .hint');
 
 /**
  * Where the holes of the breadboard are on the screen. The pointer feels its way until the status
- * line names a hole, and then finds the edges of that hole; the zoom gives the rest.
+ * line names a hole, and then finds the middle of that hole; the zoom gives the rest.
  */
 export async function holes(page: Page, circuit: Circuit): Promise<(name: string) => [number, number]> {
   const board = circuit.parts.find((p) => p.type === 'breadboard')!;
@@ -46,12 +46,18 @@ export async function holes(page: Page, circuit: Circuit): Promise<(name: string
           .innerText(),
       )) /
     100;
-  let [left, up] = [x, y];
-  while ((await at(left - 1, y)) === name) left--;
-  while ((await at(x, up - 1)) === name) up--;
+  /** How far it goes on being that hole in one direction (pixels). */
+  const reach = async (dx: number, dy: number): Promise<number> => {
+    let n = 0;
+    while (n < 60 && (await at(x + dx * (n + 1), y + dy * (n + 1))) === name) n++;
+    return n;
+  };
+  // A hole is round when the picture is small: first the middle from side to side, then down there.
+  x = Math.round(x + ((await reach(1, 0)) - (await reach(-1, 0))) / 2);
+  y = Math.round(y + ((await reach(0, 1)) - (await reach(0, -1))) / 2);
   const from = place(name!);
   return (to) => {
     const hole = place(to);
-    return [left + (hole.x - from.x + 0.5) * cell, up + (hole.y - from.y + 0.5) * cell];
+    return [x + (hole.x - from.x) * cell, y + (hole.y - from.y) * cell];
   };
 }

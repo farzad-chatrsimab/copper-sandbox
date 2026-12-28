@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { visit } from './helpers';
 
 test('boots into the start menu', async ({ page }) => {
@@ -57,4 +57,38 @@ test('the circuit runs even if its worker cannot be loaded', async ({ page }) =>
   await visit(page, 'LED1');
   await expect(page.getByText(/^15\.\d mA/).first()).toBeVisible();
   await expect(page.getByText(/simulation (crashed|stopped)/)).toHaveCount(0);
+});
+
+/** Make the browser's storage take its time (ms) before it says what was saved. */
+const slowStorage = (page: Page, delay: number) =>
+  page.addInitScript((ms) => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const real = get.call(this, key);
+      return {
+        get result() {
+          return real.result as unknown;
+        },
+        set onsuccess(done: () => void) {
+          real.onsuccess = () => void setTimeout(done, ms);
+        },
+      } as unknown as IDBRequest;
+    };
+  }, delay);
+
+test('there is no empty bench while the saved one is being fetched', async ({ page }) => {
+  await slowStorage(page, 700);
+  await page.goto('./#/sandbox');
+  await expect(page.getByRole('toolbar', { name: 'Power and time' })).toBeVisible();
+  const bench = page.getByRole('application', { name: /Workbench/ });
+  expect(await bench.count()).toBe(0);
+  await expect(bench).toBeVisible();
+  await expect(page.locator('footer')).toContainText('4 parts');
+});
+
+test('a storage that never answers is no reason to wait for ever', async ({ page }) => {
+  await slowStorage(page, 1e9);
+  await page.goto('./#/sandbox');
+  await expect(page.getByRole('application', { name: /Workbench/ })).toBeVisible();
+  await expect(page.locator('footer')).toContainText('0 parts');
 });
