@@ -1,7 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyBench, firstCircuit } from '../../../src/circuits/starters';
-import { CircuitBuilder, legsOf, PART_DEFS, PART_TYPES, resolveProps, type Pt } from '../../../src/engine';
-import { BenchController } from '../../../src/ui/bench/controller.svelte';
+import {
+  CircuitBuilder,
+  legsOf,
+  PART_DEFS,
+  PART_TYPES,
+  resolveProps,
+  type Circuit,
+  type Pt,
+} from '../../../src/engine';
+import { BenchController, type ControllerHooks } from '../../../src/ui/bench/controller.svelte';
 import { Scene } from '../../../src/ui/bench/scene';
 import { doc } from '../../../src/ui/state/doc.svelte';
 import { sim } from '../../../src/ui/state/sim.svelte';
@@ -53,7 +61,9 @@ class Pointer {
   }
 
   tap(...spot: [number, number]): this {
-    return this.down(...spot).up();
+    this.down(...spot).up();
+    ctl.clicked();
+    return this;
   }
 }
 
@@ -69,12 +79,17 @@ const spot = (name: string): Pt => {
   return [h.x, h.y];
 };
 
-beforeEach(() => {
-  doc.load(emptyBench());
-  ctl = new BenchController();
+function begin(circuit: Circuit, hooks?: ControllerHooks): void {
+  doc.load(circuit);
+  ctl = new BenchController(hooks);
   ctl.resize(800, 600);
   ctl.camera.zoom = 24;
   ctl.camera.centerOn(12, 8, 800, 600);
+}
+
+beforeEach(() => begin(emptyBench()));
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('a finger on the bench', () => {
@@ -207,17 +222,106 @@ describe('a finger on the bench', () => {
   it('lets go of a push button when a second one comes', () => {
     const b = new CircuitBuilder('Button');
     b.part('button', 6, 6, {}, { id: 's' });
-    doc.load(b.circuit);
+    begin(b.circuit);
     const press = vi.spyOn(sim, 'press').mockImplementation(() => {});
-    const powered = vi.spyOn(sim, 'powered', 'get').mockReturnValue(true);
+    vi.spyOn(sim, 'powered', 'get').mockReturnValue(true);
     one.down(...at(7, 7.5));
     expect(press).toHaveBeenLastCalledWith('s', true);
     two.down(700, 500);
     expect(press).toHaveBeenLastCalledWith('s', false);
     two.up();
     one.up();
-    press.mockRestore();
-    powered.mockRestore();
+  });
+
+  describe('that taps', () => {
+    const hooks = { inspect: vi.fn(), editNote: vi.fn() };
+    const led: [number, number] = [5.5, 5.6];
+    /** In the middle of the wire from a6 up to the − rail, and on the note below the board. */
+    const [wire, note]: [number, number][] = [
+      [6, 2],
+      [3, 22],
+    ];
+    const id = (type: string) => doc.circuit.parts.find((p) => p.type === type)!.id;
+
+    beforeEach(() => {
+      begin(firstCircuit(), hooks);
+      hooks.inspect.mockClear();
+      hooks.editNote.mockClear();
+    });
+
+    it('is told what it can do with the thing', () => {
+      finger.tap(...at(...led));
+      expect(ctl.status).toBe('Tap twice to change LED1: LED, red.');
+      expect(ctl.tip).toBeNull();
+      finger.tap(...at(...wire));
+      expect(ctl.status).toMatch(/^Tap twice to change the wire/);
+      finger.tap(...at(...note));
+      expect(ctl.status).toMatch(/^Tap twice to write/);
+      finger.tap(...at(40, -8));
+      expect(ctl.status).toBe('');
+      expect(hooks.inspect).not.toHaveBeenCalled();
+    });
+
+    it('opens the settings with a second tap, which need not hit the same spot', () => {
+      finger.tap(...at(...led)).tap(...at(led[0] + 0.3, led[1] - 0.4));
+      expect(hooks.inspect).toHaveBeenCalledExactlyOnceWith(id('led'));
+      // (Some browsers notice it as well. And a third tap is not the second of another two.)
+      const [clientX, clientY] = at(...led);
+      ctl.doubleClick({ clientX, clientY } as MouseEvent);
+      finger.tap(...at(...led));
+      expect(hooks.inspect).toHaveBeenCalledTimes(1);
+
+      finger.tap(...at(...wire)).tap(...at(...wire));
+      expect(hooks.inspect).toHaveBeenCalledTimes(2);
+      expect(doc.selection.wires.size).toBe(1);
+      finger.tap(...at(...note)).tap(...at(...note));
+      expect(hooks.editNote).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens nothing before the second tap is over, which would press a button there', () => {
+      finger.tap(...at(...led));
+      finger.down(...at(...led)).up();
+      expect(hooks.inspect).not.toHaveBeenCalled();
+      ctl.clicked();
+      expect(hooks.inspect).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes its time, or does something else in between: then these are two taps', () => {
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+      finger.tap(...at(...led));
+      clock.mockReturnValue(1400);
+      finger.tap(...at(...led));
+      ctl.elsewhere();
+      clock.mockReturnValue(1500);
+      finger.tap(...at(...led));
+      expect(hooks.inspect).not.toHaveBeenCalled();
+      expect(ctl.status).not.toBe('');
+      ctl.elsewhere();
+      expect(ctl.status).toBe('');
+      // (What is still to be done stays there.)
+      ctl.touch = true;
+      ctl.beginPlace('led');
+      ctl.elsewhere();
+      expect(ctl.status).toMatch(/^Tap the bench/);
+    });
+
+    it('is shown what a meter would say while the power is on, until the next tap', () => {
+      vi.spyOn(sim, 'powered', 'get').mockReturnValue(true);
+      finger.tap(...at(...led));
+      expect(ctl.tip).toMatchObject({ text: 'LED1: LED, red.', pick: { kind: 'part', part: id('led') } });
+      finger.tap(...at(...wire));
+      expect(ctl.tip?.text).toBe('Blue wire from hole a6 of BB1 to the top − rail of BB1.');
+      finger.down(...at(40, -8));
+      expect(ctl.tip).toBeNull();
+      finger.up();
+      expect(ctl.tip).toBeNull();
+    });
+
+    it('is told why something is broken when it asks', () => {
+      Object.assign(doc.circuit.parts.find((p) => p.type === 'led')!.props, { dead: 'burnt' });
+      finger.tap(...at(...led));
+      expect(ctl.status).toBe('Tap twice to see why LED1 is broken.');
+    });
   });
 });
 
@@ -245,8 +349,24 @@ describe('a mouse on the bench', () => {
     expect(ctl.wiring).toBe(true);
   });
 
+  it('opens the settings with a double-click, once', () => {
+    const inspect = vi.fn();
+    begin(firstCircuit(), { inspect });
+    for (const [x, y] of [
+      [5.5, 5.6],
+      [6, 2],
+    ] as const) {
+      inspect.mockClear();
+      const [clientX, clientY] = at(x, y);
+      mouse.tap(clientX, clientY).tap(clientX, clientY);
+      expect(inspect).not.toHaveBeenCalled();
+      ctl.doubleClick({ clientX, clientY } as MouseEvent);
+      expect(inspect).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('drags a part from hole to hole, over the groove', () => {
-    doc.load(firstCircuit());
+    begin(firstCircuit());
     const led = () => doc.circuit.parts.find((p) => p.type === 'led')!;
     const legs = () => legsOf(led()).map((l) => holeOf([l.x, l.y]));
     expect(legs()).toEqual(['e5', 'e6']);

@@ -26,6 +26,7 @@
   import { closeUpOf } from '../inside';
   import { ChangeItems, cloneNote, clonePart, cloneWire, RenameCircuit } from '../state/commands';
   import { doc } from '../state/doc.svelte';
+  import { finger } from '../state/finger';
   import { problems } from '../state/problems.svelte';
   import LiveReadings from './LiveReadings.svelte';
   import MeterPanel from './MeterPanel.svelte';
@@ -36,7 +37,7 @@
 
   interface Props {
     controller: BenchController;
-    /** Bumped to move keyboard focus into the inspector (double-click, Enter). */
+    /** Bumped to move the focus into the inspector (double-click, Enter). */
     focusToken: number;
     /** The oscilloscope shown big below the bench, if any. */
     bigScope: string | null;
@@ -80,7 +81,13 @@
   $effect(() => {
     void focusToken;
     if (!focusToken) return;
-    void tick().then(() => root?.querySelector<HTMLElement>('input, textarea, select, button')?.focus());
+    void tick().then(() => {
+      if (!root) return;
+      const field = root.querySelector<HTMLElement>('input, textarea, select, button');
+      // On a phone, a field brings up a keyboard that covers half of this. (A note is there to be
+      // written on.)
+      (finger.current && !root.querySelector('textarea') ? root : field)?.focus();
+    });
   });
 
   // ---------------------------------------------------------------- editing
@@ -233,7 +240,7 @@
   );
 </script>
 
-<aside class="inspector scroll" aria-label="Inspector" bind:this={root}>
+<aside class="inspector scroll" aria-label="Inspector" tabindex="-1" bind:this={root}>
   {#if part && def}
     <header class="head">
       <span class="pic">
@@ -500,15 +507,21 @@
       <h3>How the bench works</h3>
       <ul>
         <li>
-          Each short column of five holes (<b>a–e</b>, <b>f–j</b>) is one metal strip underneath. Hover a hole
-          to see its strip light up.
+          Each short column of five holes (<b>a–e</b>, <b>f–j</b>) is one metal strip underneath.
+          {finger.current ? 'Hold a part over them' : 'Hover a hole'} to see its strip light up.
         </li>
         <li>
           The long rails along the edges carry <b class="plus">+</b> and <b class="minus">−</b> from end to end.
         </li>
-        <li>Drag from a hole or a loose leg to run a wire. Click the mat on the way to add bends.</li>
-        <li>Select something and press <kbd>R</kbd> to turn it, <kbd>Delete</kbd> to remove it.</li>
-        <li>Double-click a part to change it here.</li>
+        {#if finger.current}
+          <li>Drag from a hole or a loose leg to run a wire, or tap where it begins and where it ends.</li>
+          <li>Tap a part or a wire twice to change, turn or delete it here.</li>
+          <li>Two fingers move and enlarge the bench.</li>
+        {:else}
+          <li>Drag from a hole or a loose leg to run a wire. Click the mat on the way to add bends.</li>
+          <li>Select something and press <kbd>R</kbd> to turn it, <kbd>Delete</kbd> to remove it.</li>
+          <li>Double-click a part to change it here.</li>
+        {/if}
       </ul>
     </section>
   {/if}

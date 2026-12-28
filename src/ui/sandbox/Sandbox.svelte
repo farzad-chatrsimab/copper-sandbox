@@ -13,6 +13,7 @@
   import { router } from '../router.svelte';
   import { closeUpOf } from '../inside';
   import { doc } from '../state/doc.svelte';
+  import { finger } from '../state/finger';
   import { judge } from '../state/judge.svelte';
   import { problems } from '../state/problems.svelte';
   import { reader } from '../state/reader.svelte';
@@ -45,8 +46,6 @@
   // How much room there is. (The styles at the end go by the very same limits.)
   const narrow = new MediaQuery('max-width: 899.98px');
   const flat = new MediaQuery('max-height: 499.98px');
-  /** The bench is worked with fingers here, and not with a mouse. */
-  const finger = new MediaQuery('pointer: coarse');
   let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
   let windowHeight = $state(typeof window === 'undefined' ? 800 : window.innerHeight);
   /** The side panels float over the bench. */

@@ -68,6 +68,9 @@ export class DiagramController {
   private pointers = new Map<number, XY>();
   /** It was a finger that touched the picture last, and not a mouse. */
   private touch = false;
+  private lastTap = { time: 0, x: 0, y: 0 };
+  /** The part whose settings the second of two taps opens as soon as it is over. */
+  private opens: string | null = null;
   private spot: Spot = null;
   private tipTimer: ReturnType<typeof setTimeout> | null = null;
   private canvas: HTMLElement | null = null;
@@ -165,6 +168,7 @@ export class DiagramController {
     const p = this.local(e);
     this.pointers.set(e.pointerId, p);
     this.touch = e.pointerType === 'touch';
+    this.opens = null;
     this.hideTip();
     if (this.pointers.size > 1) {
       this.letGo();
@@ -253,7 +257,10 @@ export class DiagramController {
       if (part) this.status = flip(part, this.label(m.part), null);
     }
     if (m.kind === 'knob') sfx.play('tick');
-    if (m.kind === 'press') this.click(m.spot, m.shift);
+    if (m.kind === 'press') {
+      this.click(m.spot, m.shift);
+      if (this.touch) this.tapped(m.spot, m.at);
+    }
     this.letGo();
     this.cursor = 'default';
   }
@@ -299,14 +306,48 @@ export class DiagramController {
         ? `This line is ${wires.length === 1 ? 'one wire' : `${wires.length} wires`} on the bench.`
         : 'No wire on the bench for this one: these legs share a strip of the breadboard.';
     }
-    // A mouse has read this before it clicked.
-    if (this.touch) this.status = this.describe(spot);
     sfx.play('select');
+  }
+
+  /**
+   * A mouse has read about a thing before it clicks. A finger is told now and, while the power is
+   * on, shown what a meter would say. A second tap opens the settings.
+   */
+  private tapped(spot: Spot, p: XY): void {
+    const { time, x, y } = this.lastTap;
+    this.lastTap = { time: performance.now(), x: p.x, y: p.y };
+    const twice = this.lastTap.time - time < 350 && Math.hypot(p.x - x, p.y - y) < 24;
+    if (twice && spot && 'part' in spot) {
+      this.lastTap.time = 0;
+      this.opens = spot.part;
+      return;
+    }
+    let text = this.describe(spot);
+    const shape = spot && 'part' in spot ? doc.scene.byId.get(spot.part) : undefined;
+    // (Of a line, it has been said already which wires it is on the bench.)
+    if (shape || !spot) this.status = text;
+    if (shape) {
+      if (!sim.powered) return;
+      const tale = this.diagram.tell?.(shape.part.id) ?? '';
+      text = `${partTitle(shape.part, shape.label)}. ${tale}`.trim();
+    }
+    if (text) this.tip = { x: p.x, y: p.y, text, spot };
+  }
+
+  /**
+   * The browser is done with a click or a tap. Only now is it time to open what two taps open: any
+   * sooner, and the end of the second one would press a button in there.
+   */
+  clicked(): void {
+    const part = this.opens;
+    this.opens = null;
+    if (part) this.inspect(part);
   }
 
   doubleClick(e: MouseEvent): void {
     const spot = this.at(this.local(e));
-    if (spot && 'part' in spot) this.inspect(spot.part);
+    // (With a finger, `tapped` finds out by itself: not every phone says so.)
+    if (spot && 'part' in spot && !this.touch) this.inspect(spot.part);
   }
 
   wheel(e: WheelEvent): void {
@@ -363,18 +404,27 @@ export class DiagramController {
     this.tip = null;
   }
 
+  /** Something else on the page was touched. What a tap has brought up here goes. */
+  elsewhere(): void {
+    this.hideTip();
+    this.lastTap.time = 0;
+    if (this.touch && this.mode.kind === 'idle') this.status = '';
+  }
+
   private describe(spot: Spot): string {
     if (!spot) return '';
     if ('net' in spot) return this.diagram.netlist ? netText(this.diagram.netlist, spot.net) : '';
     const shape = doc.scene.byId.get(spot.part);
     if (!shape) return '';
     const title = partTitle(shape.part, shape.label);
-    if (damageOf(shape.part.type, shape.part.props))
-      return `${title}. It is broken: ${this.touch ? 'the bar below says' : 'double-click it to see'} why.`;
+    const broken = !!damageOf(shape.part.type, shape.part.props);
+    if (this.touch)
+      return broken ? `Tap twice to see why ${shape.label} is broken.` : `Tap twice to change ${title}.`;
+    if (broken) return `${title}. It is broken: double-click it to see why.`;
     const hint = sim.powered ? HANDS_ON_HINT[shape.part.type] : undefined;
     const tale = this.diagram.tell?.(spot.part);
     if (tale) return `${title}. ${tale}${hint ? ` ${hint}` : ''}`;
-    return `${title}. ${hint ?? (this.touch ? '' : 'Double-click it for its settings.')}`.trim();
+    return `${title}. ${hint ?? 'Double-click it for its settings.'}`;
   }
 
   // ---------------------------------------------------------------- keys

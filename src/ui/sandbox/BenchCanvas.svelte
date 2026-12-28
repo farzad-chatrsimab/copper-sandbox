@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
   import { onPaletteChange } from '../../styles/tokens';
   import type { BenchController } from '../bench/controller.svelte';
   import { Flow, segments } from '../bench/live';
@@ -9,6 +8,7 @@
   import { pace, Smoke, smoking } from '../bench/smoke';
   import Tip from '../components/Tip.svelte';
   import { doc } from '../state/doc.svelte';
+  import { finger } from '../state/finger';
   import { findNet, pointed } from '../state/pointed.svelte';
   import { problems } from '../state/problems.svelte';
   import { settings } from '../state/settings.svelte';
@@ -18,8 +18,6 @@
     controller: BenchController;
   }
   let { controller: ctl }: Props = $props();
-
-  const finger = new MediaQuery('pointer: coarse');
 
   let wrap: HTMLDivElement;
   let canvas: HTMLCanvasElement;
@@ -209,6 +207,8 @@
   });
 </script>
 
+<svelte:window onpointerdown={(e) => e.target !== canvas && ctl.elsewhere()} />
+
 <div class="bench" bind:this={wrap}>
   <!-- A keyboard-driven drawing surface: "application" tells screen readers to pass keys through. -->
   <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
@@ -224,6 +224,7 @@
     onpointerup={(e) => ctl.pointerUp(e)}
     onpointercancel={(e) => ctl.pointerCancel(e)}
     onpointerleave={() => ctl.pointerLeave()}
+    onclick={() => ctl.clicked()}
     ondblclick={(e) => ctl.doubleClick(e)}
     oncontextmenu={(e) => e.preventDefault()}
   ></canvas>

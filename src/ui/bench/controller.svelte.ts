@@ -79,7 +79,7 @@ const FINGER_THRESHOLD = 8;
 const FINGER_CELL = 14;
 
 export interface ControllerHooks {
-  /** Double-click on a part: show its settings. */
+  /** Double-click on a part or a wire: show its settings. */
   inspect?: (id: string) => void;
   /** Double-click on a note: edit its text. */
   editNote?: (id: string) => void;
@@ -183,6 +183,8 @@ export class BenchController {
   private canvas: HTMLElement | null = null;
   private wheelAcc = 0;
   private lastClick = { time: 0, x: 0, y: 0 };
+  /** What the second of two taps opens as soon as it is over. */
+  private opens: Pick | null = null;
 
   constructor(private hooks: ControllerHooks = {}) {}
 
@@ -243,6 +245,7 @@ export class BenchController {
     this.pointers.set(e.pointerId, { x: p.x, y: p.y, type: e.pointerType });
     this.lastPointer = p;
     this.touch = e.pointerType === 'touch';
+    this.opens = null;
     this.hideTip();
     if (this.pointers.size === 2) {
       this.startPinch();
@@ -537,7 +540,7 @@ export class BenchController {
     this.setOverlay({ band: null });
   }
 
-  /** Double-click: settings for a part, edit a note, remove a bend, finish a wire. */
+  /** Double-click: settings for a part or a wire, edit a note, remove a bend, finish a wire. */
   doubleClick(e: MouseEvent): void {
     const p = this.local(e);
     const w = this.world(p);
@@ -546,9 +549,25 @@ export class BenchController {
       this.finishWire(m, this.grid(p));
       return;
     }
-    if (m.kind !== 'idle') return;
-    const pick = this.scene.pick(w.x, w.y, this.tolerance);
+    // (With a finger, `click` finds out by itself: not every phone says so.)
+    if (m.kind !== 'idle' || this.touch) return;
+    this.open(this.scene.pick(w.x, w.y, this.tolerance));
+  }
+
+  /**
+   * The browser is done with a click or a tap. Only now is it time to open what two taps open: any
+   * sooner, and the end of the second one would press a button in there.
+   */
+  clicked(): void {
+    const pick = this.opens;
+    this.opens = null;
+    if (pick) this.open(pick);
+  }
+
+  /** What two clicks do: the settings of a part or a wire, the text of a note, or a bend that goes. */
+  private open(pick: Pick): void {
     if (pick.kind === 'part' || pick.kind === 'board') this.hooks.inspect?.(pick.part);
+    else if (pick.kind === 'wire' || pick.kind === 'end') this.hooks.inspect?.(pick.wire);
     else if (pick.kind === 'note') this.hooks.editNote?.(pick.note);
     else if (pick.kind === 'bend') this.removeBend(pick.wire, pick.index);
   }
@@ -721,6 +740,44 @@ export class BenchController {
     this.tip = null;
   }
 
+  /** Something else on the page was touched. What a tap has brought up here goes. */
+  elsewhere(): void {
+    this.hideTip();
+    this.lastClick.time = 0;
+    if (this.touch && this.mode.kind === 'idle') this.status = '';
+  }
+
+  /**
+   * A mouse has read about a thing before it clicks. A finger is told now: what to do with it and,
+   * while the power is on, what a meter would say.
+   */
+  private tapped(pick: Pick, p: XY): void {
+    this.status = this.advise(pick);
+    if (!sim.powered) return;
+    const s = pick.kind === 'part' ? this.scene.byId.get(pick.part) : undefined;
+    const text = s ? `${partTitle(s.part, s.label)}.` : 'wire' in pick ? this.wireTitle(pick.wire) : '';
+    if (text && !SHOWS.has(s?.part.type ?? '')) this.tip = { x: p.x, y: p.y, text, pick };
+  }
+
+  /** What a finger can do next with what it has tapped. */
+  private advise(pick: Pick): string {
+    if (pick.kind === 'note') return 'Tap twice to write on the note.';
+    if ('wire' in pick) return 'Tap twice to change the wire, drag it to bend it.';
+    const s = 'part' in pick ? this.scene.byId.get(pick.part) : undefined;
+    if (!s) return '';
+    if (pick.kind === 'board') return `Drag ${s.label} to move it, with everything on it.`;
+    if (damageOf(s.part.type, s.part.props)) return `Tap twice to see why ${s.label} is broken.`;
+    return `Tap twice to change ${partTitle(s.part, s.label)}.`;
+  }
+
+  private wireTitle(id: string): string {
+    const w = this.scene.wireById.get(id)?.wire;
+    if (!w) return '';
+    const from = describePoint(this.scene, w.a[0], w.a[1]);
+    const to = describePoint(this.scene, w.b[0], w.b[1]);
+    return `${wireColorName(w.color)} wire from ${from} to ${to}.`;
+  }
+
   /** What the pointer is over, in a sentence. */
   describe(pick: Pick): string {
     const scene = this.scene;
@@ -746,14 +803,11 @@ export class BenchController {
       case 'end':
       case 'wire':
       case 'bend': {
-        const w = scene.wireById.get(pick.wire)?.wire;
-        if (!w) return '';
-        const from = describePoint(scene, w.a[0], w.a[1]);
-        const to = describePoint(scene, w.b[0], w.b[1]);
-        const what = `${wireColorName(w.color)} wire from ${from} to ${to}.`;
+        const what = this.wireTitle(pick.wire);
+        if (!what) return '';
         if (pick.kind === 'end') return `${what} Drag the end to plug it in somewhere else.`;
         if (pick.kind === 'bend') return `${what} Drag the bend, or double-click it to straighten.`;
-        return `${what} Drag it to add a bend.`;
+        return `${what} Drag it to add a bend, double-click it for its settings.`;
       }
       case 'part': {
         const s = scene.byId.get(pick.part);
@@ -781,27 +835,29 @@ export class BenchController {
 
   private click(m: Extract<Mode, { kind: 'press' }>, p: XY): void {
     const pick = m.pick;
-    // A quick second click on the same spot is a double-click: the browser tells us separately.
+    // A quick second click on the same spot is a double-click: for a mouse, the browser tells us
+    // separately. (A finger doesn't hit the very same spot.)
     const now = performance.now();
     const twice =
-      now - this.lastClick.time < 350 && Math.hypot(p.x - this.lastClick.x, p.y - this.lastClick.y) < 6;
+      now - this.lastClick.time < 350 &&
+      Math.hypot(p.x - this.lastClick.x, p.y - this.lastClick.y) < (m.touch ? 24 : 6);
     this.lastClick = { time: now, x: p.x, y: p.y };
     switch (pick.kind) {
       case 'part':
       case 'board':
         this.selectItem('parts', pick.part, m.shift);
-        return;
+        break;
       case 'note':
         this.selectItem('notes', pick.note, m.shift);
-        return;
+        break;
       case 'wire':
       case 'bend':
       case 'end':
         this.selectItem('wires', pick.wire, m.shift);
-        return;
+        break;
       case 'hole':
       case 'leg':
-        if (twice) return;
+        if (twice && !m.touch) return;
         if (pick.kind === 'hole' && this.tooSmall(m)) {
           this.selectItem('parts', pick.hole.board, m.shift);
           this.status = 'Spread two fingers to get at the holes.';
@@ -812,7 +868,13 @@ export class BenchController {
         return;
       case 'none':
         if (!m.shift) doc.clearSelection();
-        return;
+        break;
+    }
+    if (!m.touch) return;
+    if (!twice) this.tapped(pick, p);
+    else {
+      this.opens = pick;
+      this.lastClick.time = 0;
     }
   }
 

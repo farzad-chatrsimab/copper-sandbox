@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { MediaQuery } from 'svelte/reactivity';
   import { sfx } from '../../audio/sfx';
   import { CATEGORIES, PART_DEFS, PART_TYPES, type Category } from '../../engine';
   import type { BenchController } from '../bench/controller.svelte';
   import Icon from '../components/Icon.svelte';
+  import { finger } from '../state/finger';
   import { partPreview } from './preview';
 
   interface Props {
@@ -14,8 +14,6 @@
     onrelease?: () => void;
   }
   let { controller: ctl, onpick, onrelease }: Props = $props();
-
-  const finger = new MediaQuery('pointer: coarse');
 
   interface Card {
     type: string;

@@ -152,6 +152,8 @@
   });
 </script>
 
+<svelte:window onpointerdown={(e) => e.target !== canvas && ctl.elsewhere()} />
+
 <div class="diagram" bind:this={wrap}>
   <!-- A keyboard-driven drawing: "application" tells screen readers to pass keys through. -->
   <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
@@ -167,6 +169,7 @@
     onpointerup={(e) => ctl.pointerUp(e)}
     onpointercancel={(e) => ctl.pointerCancel(e)}
     onpointerleave={() => ctl.pointerLeave()}
+    onclick={() => ctl.clicked()}
     ondblclick={(e) => ctl.doubleClick(e)}
     oncontextmenu={(e) => e.preventDefault()}
   ></canvas>

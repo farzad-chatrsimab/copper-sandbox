@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { emptyBench } from '../../src/circuits/starters';
+import { emptyBench, firstCircuit } from '../../src/circuits/starters';
 import { legsOf } from '../../src/engine';
 import { hint, holes } from './helpers';
 
@@ -116,9 +116,9 @@ test('on its side, the lesson goes beside the bench and a close-up covers it', a
   await expect(closeUp).toHaveCount(0);
 });
 
-/** The bench with a breadboard and a battery, enlarged so far that fingers can hit the holes. */
-async function enlarged(page: Page): Promise<(name: string) => Spot> {
-  await page.goto('./#/sandbox?new=empty');
+/** The bench with a breadboard (and what else is there), enlarged so far that fingers can hit the holes. */
+async function enlarged(page: Page, start: 'empty' | 'first' = 'empty'): Promise<(name: string) => Spot> {
+  await page.goto(`./#/sandbox?new=${start}`);
   const { x, y, width, height } = (await view(page, /Workbench/).boundingBox())!;
   // (The end of the board that is next to the battery.)
   const [cx, cy] = [x + width / 3, y + height / 2];
@@ -133,7 +133,7 @@ async function enlarged(page: Page): Promise<(name: string) => Spot> {
       [cx + 60, cy],
     ],
   );
-  const at = await holes(page, emptyBench());
+  const at = await holes(page, start === 'empty' ? emptyBench() : firstCircuit());
   expect(at('a2')[0] - at('a1')[0]).toBeGreaterThan(20);
   return at;
 }
@@ -244,6 +244,48 @@ test('a finger that strokes over the breadboard moves the picture, not the board
   expect(Math.abs(after('e5')[1] - y - 40)).toBeLessThan(3);
 });
 
+test('two taps open the settings of a thing, and no keyboard gets in the way', async ({ page }) => {
+  const at = await enlarged(page, 'first');
+  const cell = at('e6')[0] - at('e5')[0];
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const twice = async (spot: Spot): Promise<void> => {
+    await page.touchscreen.tap(...spot);
+    await page.touchscreen.tap(...spot);
+  };
+  const close = async (): Promise<void> => {
+    await page.getByRole('button', { name: 'Inspector' }).tap();
+    await expect(inspector).toHaveCount(0);
+  };
+  const led: Spot = [at('c5')[0] + cell / 2, at('c5')[1] + 0.6 * cell];
+  await page.touchscreen.tap(...led);
+  await expect(hint(page)).toHaveText('Tap twice to change LED1: LED, red.');
+  await expect(inspector).toHaveCount(0);
+  await twice(led);
+  await expect(inspector).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Label' })).toHaveValue('LED1');
+  await close();
+
+  // The wire from a6 to the − rail. Without a keyboard, this is the way to get rid of it.
+  await twice([at('a6')[0], at('a6')[1] - cell]);
+  await expect(inspector).toBeFocused();
+  await page.getByRole('button', { name: 'Delete' }).tap();
+  await close();
+  await expect(hint(page)).toHaveText(/^Two fingers/);
+  await page.getByRole('button', { name: /^Undo Delete/ }).tap();
+
+  // On a note, one wants to write.
+  await twice([at('j3')[0], at('j3')[1] + 8 * cell]);
+  await expect(page.getByRole('textbox', { name: 'Text' })).toBeFocused();
+  await close();
+
+  // What a mouse is shown when it points at something, a finger is shown when it taps it.
+  await page.getByRole('button', { name: 'Power on' }).tap();
+  await page.touchscreen.tap(...led);
+  await expect(page.getByRole('tooltip')).toContainText(/mA.*LED1/);
+  await page.getByRole('button', { name: 'Power off' }).tap();
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+});
+
 test('fingers move, enlarge and pick things in the other views', async ({ page }) => {
   await page.goto('./#/sandbox?new=first');
   await page.getByRole('button', { name: 'Schematic' }).tap();
@@ -304,15 +346,24 @@ test('fingers move, enlarge and pick things in the other views', async ({ page }
   const inspector = page.getByRole('button', { name: 'Inspector' });
   const label = page.getByRole('textbox', { name: 'Label' });
   let picked = '';
+  let said = '';
   for (let k = 0; k < 14 && !picked; k++) {
     const off = Math.ceil(k / 2) * (k % 2 ? 6 : -6);
     await page.touchscreen.tap(box.x + pinched.left + 6, box.y + pinched.middle + off);
+    said = await hint(page).innerText();
     await inspector.tap();
     if (await label.count()) picked = await label.inputValue();
     await inspector.tap();
   }
   expect(picked).toBe('B1');
-  await expect(hint(page)).toContainText('B1');
+  expect(said).toMatch(/^Tap twice to change B1/);
+
+  // A line says what it is, and which wires it stands for. (This one goes up from the battery.)
+  const tip = page.getByRole('tooltip');
+  for (let dx = 4; dx <= 28 && !(await tip.count()); dx += 4)
+    await page.touchscreen.tap(box.x + pinched.left + dx, box.y + pinched.middle - 50);
+  await expect(tip).toHaveText(/Joined here: B1 .*R1/);
+  await expect(hint(page)).toHaveText(/wires? on the bench/);
 });
 
 test('the big screen of an oscilloscope is big on a phone, too', async ({ page }) => {
