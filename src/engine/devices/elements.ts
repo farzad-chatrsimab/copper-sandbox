@@ -17,6 +17,9 @@ export interface JunctionParams {
   nbv?: number;
 }
 
+/** How many e-folds past the knee of its curve no junction ever gets (20,000 times the current). */
+const FAR = 10;
+
 /** A pn junction: I = Is·(e^(V/nVt) − 1), plus an exponential breakdown in reverse. */
 export class Junction {
   private is = 0;
@@ -41,6 +44,10 @@ export class Junction {
     this.ibv = p.ibv ?? 1e-3;
     this.nbvt = (p.nbv ?? 1) * VT;
     this.vcritB = this.nbvt * Math.log(this.nbvt / (Math.SQRT2 * this.ibv));
+    // The last voltage may be so far up the new curve that it stands for billions of amps, and
+    // from there no step leads back. Then the next guess starts at the knee.
+    if (this.vd > this.vcrit + FAR * this.vte) this.vd = this.vcrit;
+    if (-(this.vd + this.bv) > this.vcritB + FAR * this.nbvt) this.vd = -(this.bv + this.vcritB);
   }
 
   /** Limit a new guess against the last one, flagging the stamp if it had to. */

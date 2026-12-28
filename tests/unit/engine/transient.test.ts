@@ -420,4 +420,37 @@ describe('transient analysis', () => {
     expect(still.vLow[net]).toBe(still.v[net]);
     expect(still.vHigh[net]).toBe(still.v[net]);
   });
+
+  // Its last voltage may lie so far up the new curve that no current would be big enough.
+  it.each([
+    ['zener', 'volts', [2.7, 3.3, 5.1, 9.1, 12, 15], 'k', 'a', 470],
+    ['led', 'color', ['red', 'yellow', 'green', 'blue', 'white'], 'a', 'k', 330],
+    ['diode', 'model', ['1N4148', '1N4001', '1N5819'], 'a', 'k', 10],
+  ] as [string, string, (string | number)[], string, string, number][])(
+    'swaps the %s for any other while current flows',
+    (type, prop, kinds, from, to, ohms) => {
+      for (const was of kinds) {
+        for (const is of kinds) {
+          const chain = (kind: string | number) =>
+            series({ kind: 'custom', volts: 20, rint: 0 }, [
+              ['resistor', { ohms, watts: 2 }, 'a', 'b'],
+              [type, { [prop]: kind }, from, to],
+            ]);
+          const { b, ids } = chain(was);
+          const sim = simulate(b);
+          sim.run(0.01);
+          expect(sim.setProps(ids[1]!, { [prop]: is })).toBe(true);
+          sim.run(0.01);
+          const fresh = chain(is);
+          const right = simulate(fresh.b);
+          right.run(0.01);
+          expect(sim.solverDiagnostics, `${was} → ${is}`).toEqual([]);
+          expect(sim.legVoltage(ids[1]!, from), `${was} → ${is}`).toBeCloseTo(
+            right.legVoltage(fresh.ids[1]!, from),
+            3,
+          );
+        }
+      }
+    },
+  );
 });
