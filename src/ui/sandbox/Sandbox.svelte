@@ -45,6 +45,9 @@
   const narrow = () => typeof window !== 'undefined' && window.innerWidth < NARROW;
   let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
   const small = $derived(windowWidth < NARROW);
+  let windowHeight = $state(typeof window === 'undefined' ? 800 : window.innerHeight);
+  /** A phone, upright or on its side. */
+  const tiny = $derived(windowWidth < 600 || windowHeight < 500);
 
   let focusToken = $state(0);
   let drawerOpen = $state(!narrow());
@@ -481,7 +484,12 @@
   );
 </script>
 
-<svelte:window onkeydown={onKey} onkeyup={(e) => ctl.keyUp(e)} bind:innerWidth={windowWidth} />
+<svelte:window
+  onkeydown={onKey}
+  onkeyup={(e) => ctl.keyUp(e)}
+  bind:innerWidth={windowWidth}
+  bind:innerHeight={windowHeight}
+/>
 
 {#snippet lessonPanel(strip: boolean)}
   <LessonPanel {strip} onrestart={() => restartLesson()} onshow={() => restartLesson(true)} />
@@ -618,7 +626,7 @@
   <ReaderDialog />
   <Toasts>
     {#if story.shown}
-      {#key story.shown}<DiscoveryCard found={story.shown} small={windowWidth < 600} />{/key}
+      {#key story.shown}<DiscoveryCard found={story.shown} small={tiny} />{/key}
     {/if}
   </Toasts>
 </div>
