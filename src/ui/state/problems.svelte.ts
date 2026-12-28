@@ -42,8 +42,12 @@ class ProblemState {
 
   toggle(open = !this.open): void {
     this.open = open;
-    if (!open) return;
     // It is all in the panel now, and messages would only cover it.
+    if (open) this.hush();
+  }
+
+  /** Take the messages about broken parts away: they are of no use any more. */
+  hush(): void {
     for (const id of this.shown) toasts.dismiss(id);
     this.shown = [];
   }

@@ -7,7 +7,7 @@
  * frame is needed.
  */
 import { drawText, textWidth } from '../../assets/font3x5';
-import type { PartInstance, Pt, Rect, WireInstance } from '../../engine';
+import type { NoteInstance, PartInstance, Pt, Rect, WireInstance } from '../../engine';
 import { SLOT } from '../../styles/palette';
 import { color } from '../../styles/tokens';
 import type { Selection } from '../state/selection';
@@ -429,12 +429,27 @@ export function drawWire(
 
 // ------------------------------------------------------------------ notes
 
-function drawNote(
-  ctx: CanvasRenderingContext2D,
-  cam: Camera,
-  n: { x: number; y: number; w: number; h: number; text: string; color: number },
-  selected: boolean,
-): void {
+type NoteBox = Pick<NoteInstance, 'x' | 'y' | 'w' | 'h' | 'text' | 'color'>;
+
+/** Room between a note's text and its edge (screen pixels). */
+const NOTE_PAD = 6;
+
+/** How big a note's text is meant to be at this zoom. */
+export const noteScale = (zoom: number): number => (zoom >= 32 ? 3 : zoom >= 12 ? 2 : 1);
+
+/** The lines of a note, and how big they are: smaller than usual before anything is cut off. */
+export function layNote(
+  n: Pick<NoteBox, 'w' | 'h' | 'text'>,
+  zoom: number,
+): { scale: number; lines: string[] } {
+  for (let scale = noteScale(zoom); ; scale--) {
+    const lines = wrap(n.text || 'Double-click to write a note', (n.w * zoom - 2 * NOTE_PAD) / scale);
+    const bottom = NOTE_PAD + 2 + (lines.length * 7 - 2) * scale;
+    if (scale === 1 || bottom <= n.h * zoom - NOTE_PAD) return { scale, lines };
+  }
+}
+
+function drawNote(ctx: CanvasRenderingContext2D, cam: Camera, n: NoteBox, selected: boolean): void {
   const a = cam.toScreen(n.x, n.y);
   const w = n.w * cam.zoom;
   const h = n.h * cam.zoom;
@@ -445,14 +460,11 @@ function drawNote(
   ctx.fillStyle = color(lighter(n.color));
   ctx.fillRect(a.x, a.y, w, Math.max(2, cam.zoom * 0.25));
   // The text, wrapped to the note's width in the pixel font.
-  const scale = cam.zoom >= 32 ? 3 : cam.zoom >= 12 ? 2 : 1;
-  const pad = 6;
-  const maxW = w - pad * 2;
-  const lines = wrap(n.text || 'Double-click to write a note', maxW / scale);
-  let y = a.y + pad + 2;
+  const { scale, lines } = layNote(n, cam.zoom);
+  let y = a.y + NOTE_PAD + 2;
   for (const line of lines) {
-    if (y + 5 * scale > a.y + h - pad) break;
-    drawText(ctx, line, Math.round(a.x + pad), Math.round(y), color(n.text ? VOID : SLATE), scale);
+    if (y + 5 * scale > a.y + h - NOTE_PAD) break;
+    drawText(ctx, line, Math.round(a.x + NOTE_PAD), Math.round(y), color(n.text ? VOID : SLATE), scale);
     y += 7 * scale;
   }
   // The resize grip.

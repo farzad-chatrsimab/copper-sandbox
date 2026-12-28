@@ -77,7 +77,7 @@ function ringing(): Circuit {
   b.across('inductor', 'h9', 'h13', { henries: 0.01 }, { id: 'coil' });
   b.join('+', 'T3').join('T9', 'B9').join('B13', 'T13').join('T13', '-');
   scopeLeads(b, 9, { time: 5e-4, volts1: 5, zero1: 0, level: 0.5, slope: 'down', mode: 'normal' }, 'T9');
-  b.note(16, 10, 'Slow the speed down to 1/1,000 before you let go of the button.', 13, 4, SLOT.AMBER);
+  b.note(15, 10, 'Slow the speed down to 1/1,000 before you let go of the button.', 15, 5, SLOT.AMBER);
   return b.done();
 }
 

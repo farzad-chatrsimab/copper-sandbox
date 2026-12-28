@@ -28,9 +28,9 @@ export function firstCircuit(): Circuit {
   b.note(
     0,
     19,
-    'First light! Current leaves the battery at +, flows through the resistor and the LED, and comes back to -. Hover a hole to see which holes are joined underneath.',
+    'First light! Current leaves the battery at +, flows through the resistor and the LED, and comes back to −. Point at a hole to see which other holes it is joined to underneath.',
     24,
-    6,
+    8,
   );
   return b.circuit;
 }

@@ -128,6 +128,7 @@
     ctl.cancel();
     ctl.pendingFit = true;
     remix = null;
+    problems.hush();
     lesson.current = bench.lesson;
     lesson.open = true;
     doc.load(bench.circuit, bench.savedId, bench.edited);
