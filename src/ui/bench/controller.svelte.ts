@@ -1566,21 +1566,40 @@ export class BenchController {
     this.redraw();
   }
 
+  /** More or less room for the bench: its middle stays in the middle, and selected parts in view. */
+  resize(width: number, height: number): void {
+    const ids = [...doc.selection.parts];
+    const seen = this.inView(this.around(ids));
+    if (this.width && this.height) this.camera.panBy((width - this.width) / 2, (height - this.height) / 2);
+    this.width = width;
+    this.height = height;
+    if (seen && width && height) this.focusParts(ids, false);
+  }
+
   /** Bring some parts into view (and zoom in on them when `zoom` is set). */
   focusParts(ids: string[], zoom = true): void {
+    const r = this.around(ids);
+    if (!r) return;
+    if (zoom) this.camera.fit(r, this.width, this.height, 6, 40);
+    else if (!this.inView(r)) this.camera.centerOn(r.x + r.w / 2, r.y + r.h / 2, this.width, this.height);
+    this.redraw();
+  }
+
+  /** The room some parts take on the bench. */
+  private around(ids: string[]): Rect | null {
     let r: Rect | null = null;
     for (const id of ids) {
       const s = this.scene.byId.get(id);
-      if (!s) continue;
-      r = r ? merge(r, s.body) : { ...s.body };
+      if (s) r = r ? merge(r, s.body) : { ...s.body };
     }
-    if (!r) return;
+    return r;
+  }
+
+  private inView(r: Rect | null): boolean {
     const view = this.camera.viewRect(this.width, this.height);
-    const visible =
-      r.x >= view.x && r.y >= view.y && r.x + r.w <= view.x + view.w && r.y + r.h <= view.y + view.h;
-    if (zoom) this.camera.fit(r, this.width, this.height, 6, 40);
-    else if (!visible) this.camera.centerOn(r.x + r.w / 2, r.y + r.h / 2, this.width, this.height);
-    this.redraw();
+    return (
+      !!r && r.x >= view.x && r.y >= view.y && r.x + r.w <= view.x + view.w && r.y + r.h <= view.y + view.h
+    );
   }
 }
 

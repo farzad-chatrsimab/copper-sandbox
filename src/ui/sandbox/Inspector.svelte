@@ -21,6 +21,7 @@
   import { WIRE_COLORS } from '../bench/sprites';
   import Icon from '../components/Icon.svelte';
   import { partValue } from '../describe';
+  import { closeUpOf } from '../inside';
   import { ChangeItems, cloneNote, clonePart, cloneWire, RenameCircuit } from '../state/commands';
   import { doc } from '../state/doc.svelte';
   import { problems } from '../state/problems.svelte';
@@ -38,8 +39,11 @@
     /** The oscilloscope shown big below the bench, if any. */
     bigScope: string | null;
     onbigscope: (id: string | null) => void;
+    /** The part whose inside is shown below the bench, if any. */
+    inside: string | null;
+    oninside: (id: string | null) => void;
   }
-  let { controller: ctl, focusToken, bigScope, onbigscope }: Props = $props();
+  let { controller: ctl, focusToken, bigScope, onbigscope, inside, oninside }: Props = $props();
 
   let root: HTMLElement;
 
@@ -247,6 +251,17 @@
       </div>
     </header>
     <p class="blurb">{def.blurb}</p>
+    {#if closeUpOf(part.type)}
+      {@const open = inside === part.id}
+      <button
+        class="btn btn-sm look"
+        aria-pressed={open}
+        title="{open ? 'Close the close-up' : 'What goes on in there?'} (I)"
+        onclick={() => oninside(open ? null : part.id)}
+      >
+        <Icon name="dive" size={16} /> Look inside
+      </button>
+    {/if}
 
     {#if wrong.length}
       <section aria-label="Problems with {label}">
@@ -268,7 +283,7 @@
         <ScopePanel {part} onset={setProps} onbig={() => onbigscope(part.id)} />
       {/if}
     {/if}
-    <LiveReadings {part} />
+    {#if def.category !== 'board'}<LiveReadings {part} />{/if}
 
     {#if bands}
       <section>
@@ -539,6 +554,10 @@
     margin: 0;
     color: var(--ui-text-dim);
     font-size: 16px;
+  }
+  .look[aria-pressed='true'] {
+    --btn-bg: var(--ui-accent);
+    --btn-fg: var(--c0);
   }
   section {
     display: flex;

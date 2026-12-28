@@ -144,7 +144,7 @@
       <Icon name="open" size={24} />
     </button>
     <button
-      class="btn btn-ghost btn-icon"
+      class="btn btn-ghost btn-icon save"
       aria-label="Save to My circuits"
       title="Save (Ctrl+S)"
       onclick={onsave}
@@ -230,6 +230,22 @@
   }
   @media (max-width: 520px) {
     .zoom {
+      display: none;
+    }
+  }
+  /* Phones: everything has to fit in 320 px. (My circuits saves too, and the bench saves itself.) */
+  @media (max-width: 420px) {
+    .topbar,
+    .group {
+      gap: 0;
+      padding: 0 2px;
+    }
+    .topbar .btn {
+      min-width: 0;
+      margin: 0;
+      padding-inline: 4px;
+    }
+    .save {
       display: none;
     }
   }

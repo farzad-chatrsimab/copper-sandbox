@@ -3,7 +3,7 @@
  * pots, light and temperature sensors), switches, fuses, light bulbs,
  * capacitors and inductors.
  */
-import { BULBS, FUSES } from '../parts/models';
+import { BULBS, FUSES, potShare } from '../parts/models';
 import type { Props } from '../types';
 import {
   Device,
@@ -103,8 +103,7 @@ export class Pot extends Device {
 
   protected override apply(props: Props): boolean {
     const total = numProp(props, 'ohms', 10_000);
-    const turn = Math.min(1, Math.max(0, numProp(props, 'turn', 0.5)));
-    const f = props.taper === 'log' ? (100 ** turn - 1) / 99 : turn;
+    const f = potShare(numProp(props, 'turn', 0.5), props.taper);
     this.ra = Math.max(0.5, total * f);
     this.rb = Math.max(0.5, total * (1 - f));
     return true;

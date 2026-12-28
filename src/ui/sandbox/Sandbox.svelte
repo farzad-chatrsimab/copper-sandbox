@@ -7,6 +7,7 @@
   import Icon from '../components/Icon.svelte';
   import Toasts from '../components/Toasts.svelte';
   import { router } from '../router.svelte';
+  import { closeUpOf } from '../inside';
   import { doc } from '../state/doc.svelte';
   import { problems } from '../state/problems.svelte';
   import { sim } from '../state/sim.svelte';
@@ -19,6 +20,7 @@
   import SchematicView from '../views/SchematicView.svelte';
   import BenchCanvas from './BenchCanvas.svelte';
   import CircuitsDialog from './CircuitsDialog.svelte';
+  import CloseUpDock from './CloseUpDock.svelte';
   import Drawer from './Drawer.svelte';
   import Inspector from './Inspector.svelte';
   import ProblemsPanel from './ProblemsPanel.svelte';
@@ -36,8 +38,49 @@
   let inspectorOpen = $state(!narrow());
   let dialog = $state<'circuits' | 'share' | null>(null);
   let remix = $state<string | null>(null);
-  /** The oscilloscope shown big below the bench. */
+  /** Shown below the bench: an oscilloscope with a big screen, or the inside of a part. */
   let bigScope = $state<string | null>(null);
+  let inside = $state<string | null>(null);
+
+  function showScope(id: string | null): void {
+    bigScope = id;
+    if (!id) return;
+    inside = null;
+    clearView();
+  }
+
+  function lookInside(id: string | null): void {
+    inside = id;
+    if (!id) return;
+    bigScope = null;
+    clearView();
+    sfx.play('click');
+  }
+
+  /** On a small screen the inspector would cover what was just opened from it. */
+  function clearView(): void {
+    if (narrow()) inspectorOpen = false;
+  }
+
+  /** The selected part, if there is something to see inside it. */
+  const opened = $derived.by((): string | null => {
+    void doc.version;
+    const id = doc.selectedPart;
+    const part = id ? doc.circuit.parts.find((p) => p.id === id) : null;
+    return part && closeUpOf(part.type) ? part.id : null;
+  });
+
+  // Once open, it follows whatever is selected.
+  $effect(() => {
+    if (opened && inside && opened !== inside) inside = opened;
+  });
+
+  /** The I key: open or close the close-up. */
+  function toggleInside(): void {
+    if (inside) lookInside(null);
+    else if (opened) lookInside(opened);
+    else ctl.status = 'Select a part first, then press I to look inside it.';
+  }
 
   const ctl = new BenchController({
     inspect: () => openInspector(),
@@ -252,6 +295,11 @@
       e.preventDefault();
       return;
     }
+    if (!mod && !e.altKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      toggleInside();
+      return;
+    }
     if ((on ?? active).keyDown(e)) e.preventDefault();
   }
 
@@ -350,11 +398,21 @@
       {#if bigScope}
         <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
       {/if}
+      {#if inside}
+        <CloseUpDock id={inside} onclose={() => lookInside(null)} />
+      {/if}
       <ProblemsPanel controller={ctl} onfocus={focusOn} />
     </div>
     {#if inspectorOpen}
       <div class="side right">
-        <Inspector controller={ctl} {focusToken} {bigScope} onbigscope={(id) => (bigScope = id)} />
+        <Inspector
+          controller={ctl}
+          {focusToken}
+          {bigScope}
+          onbigscope={showScope}
+          {inside}
+          oninside={lookInside}
+        />
       </div>
     {/if}
   </div>

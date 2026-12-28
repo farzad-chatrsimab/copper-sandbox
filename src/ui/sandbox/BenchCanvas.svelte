@@ -105,8 +105,7 @@
     dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
     // Much more or much less room, because another view came beside it or went: fit it in again.
     if (ctl.width > 0 && r.width > 0 && Math.abs(Math.log(r.width / ctl.width)) > 0.35) ctl.pendingFit = true;
-    ctl.width = Math.round(r.width);
-    ctl.height = Math.round(r.height);
+    ctl.resize(Math.round(r.width), Math.round(r.height));
     canvas.width = Math.round(ctl.width * dpr);
     canvas.height = Math.round(ctl.height * dpr);
     if (ctl.pendingFit && ctl.width > 0 && ctl.height > 0) {

@@ -330,6 +330,15 @@ export function batteryResistance(rint: number, soc: number): number {
   return rint * (1 + 3 * used * used);
 }
 
+/**
+ * How much of a potentiometer's track lies between end A and the wiper when it is turned this far:
+ * the same share, or (for loudness) little at first and ever more.
+ */
+export function potShare(turn: number, taper: unknown): number {
+  const t = Math.min(1, Math.max(0, turn));
+  return taper === 'log' ? (100 ** t - 1) / 99 : t;
+}
+
 /** Fast-blow glass fuses: rating (A) and cold resistance (Ω). */
 export const FUSES: { amps: number; ohms: number }[] = [
   { amps: 0.1, ohms: 2.4 },
