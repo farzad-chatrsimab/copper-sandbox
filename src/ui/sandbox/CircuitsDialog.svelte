@@ -4,14 +4,19 @@
   import type { Circuit } from '../../engine';
   import Icon from '../components/Icon.svelte';
   import Modal from '../components/Modal.svelte';
+  import { href } from '../route';
   import { RenameCircuit } from '../state/commands';
   import { doc } from '../state/doc.svelte';
   import {
     deleteCircuit,
+    listAside,
     listCircuits,
     loadCircuit,
     persistent,
+    putAside,
     saveCircuit,
+    takeBack,
+    type PutAside,
     type SavedCircuit,
   } from '../state/persist';
   import { exportCircuit, importCircuitFile } from '../state/share';
@@ -20,12 +25,15 @@
   interface Props {
     open: boolean;
     onclose: () => void;
-    /** A different circuit is now on the bench (the view re-fits). */
-    onload: () => void;
+    /** Put this circuit on the bench. */
+    onopen: (circuit: Circuit, savedId: string | null) => void;
+    /** Bring back a bench that was put aside. */
+    onbringback: (id: string) => void;
   }
-  let { open, onclose, onload }: Props = $props();
+  let { open, onclose, onopen, onbringback }: Props = $props();
 
   let saved = $state<SavedCircuit[]>([]);
+  let aside = $state<PutAside[]>([]);
   let name = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
 
@@ -33,12 +41,29 @@
     if (!open) return;
     name = doc.circuit.name;
     void listCircuits().then((list) => (saved = list));
+    void listAside().then((list) => (aside = list));
   });
 
   function replace(circuit: Circuit, savedId: string | null = null): void {
-    doc.load(circuit, savedId);
-    onload();
+    onopen(circuit, savedId);
     onclose();
+  }
+
+  function bringBack(entry: PutAside): void {
+    onbringback(entry.id);
+    onclose();
+    sfx.play('discovery');
+  }
+
+  async function forget(entry: PutAside): Promise<void> {
+    const bench = await takeBack(entry.id);
+    aside = await listAside();
+    sfx.play('remove');
+    if (!bench) return;
+    toast(`Threw away “${entry.name}”.`, 'info', 6000, {
+      label: 'Undo',
+      run: () => void putAside(bench).then(async () => (aside = await listAside())),
+    });
   }
 
   async function saveAs(): Promise<void> {
@@ -47,7 +72,7 @@
     const entry = await saveCircuit(copy, doc.savedId && n === doc.circuit.name ? doc.savedId : undefined);
     if (n !== doc.circuit.name) doc.run(new RenameCircuit(doc.circuit.name, n));
     doc.savedId = entry.id;
-    doc.dirtySinceSave = false;
+    doc.edited = false;
     saved = await listCircuits();
     sfx.play('jingle');
     toast(`Saved “${entry.name}” to My circuits`, 'ok');
@@ -150,6 +175,31 @@
     <p class="muted">Nothing saved yet. Your current circuit is autosaved, so you won't lose it.</p>
   {/if}
 
+  {#if aside.length}
+    <h3>Put aside</h3>
+    <p class="muted">
+      Benches you worked on that had to make room for another circuit. The last five are kept.
+    </p>
+    <ul class="list">
+      {#each aside as entry (entry.id)}
+        <li>
+          <button class="open" title="Bring it back" onclick={() => bringBack(entry)}>
+            <b>{entry.name}</b>
+            <span class="muted">{entry.parts} parts · {when(entry.updated)}</span>
+          </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            aria-label="Throw away {entry.name}"
+            title="Throw it away"
+            onclick={() => void forget(entry)}
+          >
+            <Icon name="trash" size={16} />
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
   <h3>Start again</h3>
   <div class="row">
     <button class="btn" onclick={() => replace(firstCircuit())}>
@@ -158,6 +208,7 @@
     <button class="btn" onclick={() => replace(emptyBench())}>
       <Icon name="breadboard" size={16} /> Empty bench
     </button>
+    <a class="btn" href={href('scenarios')}><Icon name="layers" size={16} /> Starter scenarios</a>
   </div>
 
   <h3>Files</h3>
@@ -242,5 +293,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .row a {
+    text-decoration: none;
   }
 </style>

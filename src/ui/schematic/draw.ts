@@ -13,7 +13,7 @@ import {
   type Pt,
   type Rect,
 } from '../../engine';
-import { arrayLeds, BATTERIES, DIALS, LEDS, RELAYS } from '../../engine/parts/models';
+import { arrayLeds, BATTERIES, DIALS, ledBrightness, LEDS, RELAYS } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
 import { color } from '../../styles/tokens';
 import { LOD_BLOCKS, type Camera } from '../bench/camera';
@@ -21,7 +21,6 @@ import {
   drawDots,
   flagText,
   glow,
-  ledBrightness,
   netVolts,
   overheat,
   ripples,

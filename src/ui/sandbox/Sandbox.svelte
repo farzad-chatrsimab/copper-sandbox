@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { sfx } from '../../audio/sfx';
   import { emptyBench, firstCircuit } from '../../circuits/starters';
-  import type { Circuit, Diagnostic } from '../../engine';
+  import { findScenario } from '../../content/scenarios';
+  import { cloneCircuit, type Circuit, type Diagnostic } from '../../engine';
   import { BenchController } from '../bench/controller.svelte';
   import Icon from '../components/Icon.svelte';
   import Toasts from '../components/Toasts.svelte';
@@ -11,7 +12,8 @@
   import { doc } from '../state/doc.svelte';
   import { problems } from '../state/problems.svelte';
   import { sim } from '../state/sim.svelte';
-  import { loadAutosave, saveAutosave, saveCircuit } from '../state/persist';
+  import { lesson } from '../state/lesson.svelte';
+  import { loadAutosave, putAside, saveAutosave, saveCircuit, takeBack, type Bench } from '../state/persist';
   import { decodeCircuit } from '../state/share';
   import { toast } from '../state/toast.svelte';
   import { settings } from '../state/settings.svelte';
@@ -23,6 +25,7 @@
   import CloseUpDock from './CloseUpDock.svelte';
   import Drawer from './Drawer.svelte';
   import Inspector from './Inspector.svelte';
+  import LessonPanel from './LessonPanel.svelte';
   import ProblemsPanel from './ProblemsPanel.svelte';
   import ShareDialog from './ShareDialog.svelte';
   import RunBar from './RunBar.svelte';
@@ -32,6 +35,8 @@
 
   const NARROW = 900;
   const narrow = () => typeof window !== 'undefined' && window.innerWidth < NARROW;
+  let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
+  const small = $derived(windowWidth < NARROW);
 
   let focusToken = $state(0);
   let drawerOpen = $state(!narrow());
@@ -113,24 +118,69 @@
 
   // ------------------------------------------------------------ loading
 
-  function show(circuit: Circuit): void {
+  /** What is on the bench now or, just after the page was opened, what was there last time. */
+  async function currentBench(): Promise<Bench | null> {
+    if (!doc.loads) return loadAutosave();
+    return { circuit: doc.circuit, savedId: doc.savedId, edited: doc.edited, lesson: lesson.current };
+  }
+
+  function show(bench: Bench): void {
     ctl.cancel();
     ctl.pendingFit = true;
-    doc.load(circuit);
+    remix = null;
+    lesson.current = bench.lesson;
+    lesson.open = true;
+    doc.load(bench.circuit, bench.savedId, bench.edited);
+    // The things to try need the room more than the drawer does.
+    if (bench.lesson?.kind === 'scenario') drawerOpen = false;
+    void flush();
+  }
+
+  /**
+   * Put another circuit on the bench. The one that is there is put aside if somebody worked on
+   * it and hasn't saved it, so it can be brought back.
+   */
+  async function open(circuit: Circuit, more: Partial<Omit<Bench, 'circuit'>> = {}): Promise<void> {
+    const before = await currentBench();
+    show({ savedId: null, edited: false, lesson: null, ...more, circuit });
+    if (!before?.edited || !before.circuit.parts.length) return;
+    const kept = await putAside({ ...before, circuit: cloneCircuit(before.circuit) });
+    toast(`Your bench “${kept.name}” was put aside.`, 'info', 8000, {
+      label: 'Bring it back',
+      run: () => void bringBack(kept.id),
+    });
+  }
+
+  async function bringBack(id: string): Promise<void> {
+    const bench = await takeBack(id);
+    if (bench) await open(bench.circuit, bench);
+    else toast('That one could not be read any more.', 'error');
+  }
+
+  /** Load a ready-made circuit, with its card. False when there is none of that name. */
+  async function openLesson(query: Record<string, string>): Promise<boolean> {
+    const scenario = findScenario(query.scenario);
+    if (!scenario) return false;
+    await open(scenario.circuit(), { lesson: { kind: 'scenario', id: scenario.id } });
+    return true;
+  }
+
+  function restartLesson(): void {
+    const { kind, id } = lesson.current ?? {};
+    if (kind) void openLesson({ [kind]: id! });
   }
 
   async function loadFromRoute(query: Record<string, string>): Promise<void> {
     if (query.new === 'empty' || query.new === 'first') {
-      show(query.new === 'empty' ? emptyBench() : firstCircuit());
-      remix = null;
+      await open(query.new === 'empty' ? emptyBench() : firstCircuit());
       router.go('#/sandbox', true);
       return;
     }
     if (query.build) {
       const decoded = decodeCircuit(query.build);
-      router.go('#/sandbox', true);
       if (decoded) {
-        show(decoded.circuit);
+        await open(decoded.circuit);
+        router.go('#/sandbox', true);
         remix = decoded.circuit.name;
         sfx.play('discovery');
         if (decoded.problems.length)
@@ -140,13 +190,16 @@
       toast('That share link is broken or cut short, so it could not be opened.', 'error', 6000);
     }
     if (query.scenario) {
-      router.go('#/sandbox', true);
-      toast('Starter scenarios are on their way. Here is your bench instead.', 'info');
+      if (await openLesson(query)) {
+        router.go('#/sandbox', true);
+        return;
+      }
+      toast('There is no ready-made circuit of that name. Here is your bench instead.', 'warn', 6000);
     }
     // No instructions: keep the circuit in memory, or bring back the autosave.
-    if (doc.loads > 0) return;
-    const saved = await loadAutosave();
-    show(saved ?? firstCircuit());
+    if (!doc.loads)
+      show((await loadAutosave()) ?? { circuit: firstCircuit(), savedId: null, edited: false, lesson: null });
+    if (Object.keys(query).length) router.go('#/sandbox', true);
   }
 
   let lastQuery = '';
@@ -170,7 +223,12 @@
     doc.dirty = false;
     saving = true;
     try {
-      await saveAutosave($state.snapshot(doc.circuit) as Circuit);
+      await saveAutosave({
+        circuit: $state.snapshot(doc.circuit) as Circuit,
+        savedId: doc.savedId,
+        edited: doc.edited,
+        lesson: lesson.current,
+      });
     } finally {
       saving = false;
     }
@@ -236,7 +294,7 @@
   async function quickSave(): Promise<void> {
     const entry = await saveCircuit($state.snapshot(doc.circuit) as Circuit, doc.savedId ?? undefined);
     doc.savedId = entry.id;
-    doc.dirtySinceSave = false;
+    doc.edited = false;
     sfx.play('jingle');
     toast(`Saved “${entry.name}” to My circuits`, 'ok');
   }
@@ -340,12 +398,21 @@
     if (inspectorOpen && narrow()) drawerOpen = false;
   }
 
+  const lessonShown = $derived(lesson.open && !!lesson.current);
+
+  /** The circuit stays; only its card goes. */
+  function endLesson(): void {
+    lesson.current = null;
+    doc.dirty = true;
+    sfx.play('click');
+  }
+
   const selectionCount = $derived(
     doc.selection.parts.size + doc.selection.wires.size + doc.selection.notes.size,
   );
 </script>
 
-<svelte:window onkeydown={onKey} onkeyup={(e) => ctl.keyUp(e)} />
+<svelte:window onkeydown={onKey} onkeyup={(e) => ctl.keyUp(e)} bind:innerWidth={windowWidth} />
 
 <div class="sandbox">
   <Topbar
@@ -375,11 +442,15 @@
   {/if}
 
   <div class="main">
-    {#if drawerOpen}
-      <div class="side left"><Drawer controller={ctl} onpick={picked} /></div>
+    {#if drawerOpen || (lessonShown && !small)}
+      <div class="side left" class:wide={lessonShown && !small}>
+        {#if lessonShown && !small}<LessonPanel onrestart={restartLesson} />{/if}
+        {#if drawerOpen}<Drawer controller={ctl} onpick={picked} />{/if}
+      </div>
     {/if}
     <div class="center">
       <RunBar />
+      {#if lessonShown && small}<LessonPanel strip onrestart={restartLesson} />{/if}
       <div class="stage">
         {#if benchShown}
           <div class="pane" onfocusin={() => (pane = 'bench')}><BenchCanvas controller={ctl} /></div>
@@ -394,6 +465,21 @@
           </div>
         {/if}
         <ViewSwitch {view} onview={look} />
+        {#if lesson.current && !lesson.open}
+          <div class="lesson">
+            <button class="btn btn-sm" onclick={() => ((lesson.open = true), sfx.play('click'))}>
+              <Icon name="layers" size={16} /> Things to try
+            </button>
+            <button
+              class="btn btn-sm btn-icon"
+              aria-label="Done with the things to try"
+              title="Done with it"
+              onclick={endLesson}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        {/if}
       </div>
       {#if bigScope}
         <ScopeDock id={bigScope} onclose={() => (bigScope = null)} />
@@ -436,7 +522,8 @@
   <CircuitsDialog
     open={dialog === 'circuits'}
     onclose={() => (dialog = null)}
-    onload={() => (ctl.cancel(), (ctl.pendingFit = true), (remix = null))}
+    onopen={(circuit, savedId) => void open(circuit, { savedId })}
+    onbringback={(id) => void bringBack(id)}
   />
   <ShareDialog open={dialog === 'share'} onclose={() => (dialog = null)} />
   <Toasts />
@@ -493,9 +580,25 @@
   }
   .side.left {
     width: 236px;
+    display: flex;
+    flex-direction: column;
+  }
+  .side.left.wide {
+    width: 300px;
   }
   .side.right {
     width: 312px;
+  }
+  .lesson {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    background: var(--c0);
+    box-shadow: 3px 3px 0 0 rgb(0 0 0 / 0.35);
   }
   .status {
     display: flex;

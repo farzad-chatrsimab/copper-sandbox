@@ -20,7 +20,7 @@ import {
   type SimFrame,
 } from '../../engine';
 import { heatSpec } from '../../engine/parts/heat';
-import { arrayLeds, LEDS } from '../../engine/parts/models';
+import { arrayLeds, ledBrightness, LEDS } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
 import { color, VOLT_NEGATIVE, VOLT_RAMP } from '../../styles/tokens';
 import { LOD_BLOCKS, type Camera } from './camera';
@@ -402,12 +402,6 @@ export function glow(
   ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
-}
-
-/** How bright an LED is for a current: visible from about 0.1 mA, full at 15 mA. */
-export function ledBrightness(amps: number): number {
-  if (amps <= 5e-5) return 0;
-  return Math.min(1, Math.pow(amps / 0.015, 0.55));
 }
 
 /** Sound on its way out, to the right of a point. */

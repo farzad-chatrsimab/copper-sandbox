@@ -388,6 +388,14 @@ export const MOTOR = {
   b: 4.6e-7,
 } as const;
 
+// ------------------------------------------------------------------ light
+
+/** How bright an LED looks, from 0 to 1: visible from about 0.1 mA, full at 15 mA. */
+export function ledBrightness(amps: number): number {
+  if (amps <= 5e-5) return 0;
+  return Math.min(1, Math.pow(amps / 0.015, 0.55));
+}
+
 // ------------------------------------------------------------------ lights with several LEDs
 
 /** A modern green LED chip (InGaN), as found in RGB LEDs: brighter than the old kind, and it takes more volts. */

@@ -2,6 +2,7 @@
   import { sfx } from './audio/sfx';
   import BootScreen from './ui/BootScreen.svelte';
   import PageShell from './ui/components/PageShell.svelte';
+  import Scenarios from './ui/pages/Scenarios.svelte';
   import { router } from './ui/router.svelte';
   import Sandbox from './ui/sandbox/Sandbox.svelte';
   import SettingsPanel from './ui/SettingsPanel.svelte';
@@ -38,9 +39,7 @@
     <p>The Field Guide is being written. Come back soon!</p>
   </PageShell>
 {:else if router.route.name === 'scenarios'}
-  <PageShell title="Starter scenarios" subtitle="Ready-made circuits to load and remix, in any order.">
-    <p>Scenarios are on their way.</p>
-  </PageShell>
+  <Scenarios />
 {:else if router.route.name === 'challenges'}
   <PageShell title="Challenges" subtitle="Optional puzzles, purely for fun.">
     <p>Challenges are on their way.</p>

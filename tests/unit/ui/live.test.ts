@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { firstCircuit } from '../../../src/circuits/starters';
 import { compileNetlist } from '../../../src/engine';
 import { Simulator } from '../../../src/engine/sim/simulator';
-import { dotSpeed, Flow, ledBrightness, liveFrame, segments, voltSlot } from '../../../src/ui/bench/live';
+import { ledBrightness } from '../../../src/engine/parts/models';
+import { dotSpeed, Flow, liveFrame, segments, voltSlot } from '../../../src/ui/bench/live';
 import { Scene } from '../../../src/ui/bench/scene';
 import { VOLT_NEGATIVE, VOLT_RAMP } from '../../../src/styles/tokens';
 

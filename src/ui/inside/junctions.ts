@@ -1,8 +1,16 @@
 /** Where two kinds of silicon meet: diodes, LEDs, and parts that are made of several of them. */
 import { formatSI } from '../../engine';
-import { arrayLeds, DIODES, LEDS, SEGMENTS, type DiodeModel, type LedModel } from '../../engine/parts/models';
+import {
+  arrayLeds,
+  DIODES,
+  ledBrightness,
+  LEDS,
+  SEGMENTS,
+  type DiodeModel,
+  type LedModel,
+} from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
-import { ampsText, ledBrightness } from '../bench/live';
+import { ampsText } from '../bench/live';
 import { num } from '../bench/painter';
 import { voltsText } from '../bench/readings';
 import { SEGMENT_BARS } from '../bench/sprites';

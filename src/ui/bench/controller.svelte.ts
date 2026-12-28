@@ -69,7 +69,7 @@ import {
 import { flip, HANDS_ON, HANDS_ON_HINT, turn, turnTo } from './hands';
 import { dialAt, generatorKnobAt, scopeKnobAt } from './instruments';
 import { emptyOverlay, minimapFrame, minimapNeeded, minimapRect, type Overlay, type Tone } from './render';
-import { describePoint, type Pick, type Scene } from './scene';
+import { around, describePoint, type Pick, type Scene } from './scene';
 import { wireColorName } from './sprites';
 
 const DRAG_THRESHOLD = 4;
@@ -1587,12 +1587,7 @@ export class BenchController {
 
   /** The room some parts take on the bench. */
   private around(ids: string[]): Rect | null {
-    let r: Rect | null = null;
-    for (const id of ids) {
-      const s = this.scene.byId.get(id);
-      if (s) r = r ? merge(r, s.body) : { ...s.body };
-    }
-    return r;
+    return around(ids.flatMap((id) => this.scene.byId.get(id)?.body ?? []));
   }
 
   private inView(r: Rect | null): boolean {
@@ -1605,12 +1600,6 @@ export class BenchController {
 
 function rectFrom(a: XY, b: XY): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
-}
-
-function merge(a: Rect, b: Rect): Rect {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
 function within(r: Rect, p: XY): boolean {

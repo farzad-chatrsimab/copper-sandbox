@@ -13,9 +13,9 @@ import {
   type Pt,
 } from '../../engine';
 import type { Readouts } from '../../engine/devices/device';
-import { arrayLeds, LEDS } from '../../engine/parts/models';
+import { arrayLeds, ledBrightness, LEDS } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
-import { glow, ledBrightness, overheat, ripples } from '../bench/live';
+import { glow, overheat, ripples } from '../bench/live';
 import { AP, num } from '../bench/painter';
 import { bandColor } from '../bench/sprites';
 import { beads, px, type Brush } from './brush';

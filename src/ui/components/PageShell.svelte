@@ -76,9 +76,19 @@
     width: 100%;
     margin: 0 auto;
   }
+  /* Phones: the title gets a line of its own. */
   @media (max-width: 600px) {
-    .back {
-      display: none;
+    .bar {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-block: 8px;
+    }
+    .actions {
+      margin-left: auto;
+    }
+    .heading {
+      order: 1;
+      flex-basis: 100%;
     }
   }
 </style>

@@ -28,8 +28,11 @@ class CircuitDoc {
   loads = $state(0);
   /** The "My circuits" entry this circuit was opened from or last saved to. */
   savedId = $state<string | null>(null);
-  /** Edited since it was last saved to (or opened from) My circuits. */
-  dirtySinceSave = $state(false);
+  /**
+   * Somebody worked on it since it was opened or last saved to My circuits, so it is worth
+   * keeping. (Flipping a switch or burning an LED doesn't count.)
+   */
+  edited = $state(false);
 
   private history = new History();
   private cachedScene: Scene | null = null;
@@ -49,12 +52,14 @@ class CircuitDoc {
   /** Apply an edit (undoable). */
   run(cmd: Command): void {
     this.history.run(this.circuit, cmd);
+    this.edited = true;
     this.changed();
   }
 
   /** Record an edit that is already in the circuit (a drag that was previewed live). */
   record(cmd: Command): void {
     this.history.record(cmd);
+    this.edited = true;
     this.changed();
   }
 
@@ -76,6 +81,7 @@ class CircuitDoc {
     const cmd = this.history.undo(this.circuit);
     if (!cmd) return null;
     this.pruneSelection();
+    this.edited = true;
     this.changed();
     return cmd.label;
   }
@@ -84,12 +90,13 @@ class CircuitDoc {
     const cmd = this.history.redo(this.circuit);
     if (!cmd) return null;
     this.pruneSelection();
+    this.edited = true;
     this.changed();
     return cmd.label;
   }
 
   /** Replace the whole circuit (new, open, import, share link). Clears the undo history. */
-  load(circuit: Circuit, savedId: string | null = null): void {
+  load(circuit: Circuit, savedId: string | null = null, edited = false): void {
     this.circuit = circuit;
     this.savedId = savedId;
     this.history.clear();
@@ -97,7 +104,7 @@ class CircuitDoc {
     this.changed();
     // Autosave it, so a reload brings back this circuit (not the one before it).
     this.dirty = true;
-    this.dirtySinceSave = false;
+    this.edited = edited;
     this.loads++;
     this.validateNow();
   }
@@ -127,7 +134,6 @@ class CircuitDoc {
   touchLive(): void {
     this.version++;
     this.dirty = true;
-    this.dirtySinceSave = true;
     this.scheduleValidate();
   }
 
@@ -137,7 +143,6 @@ class CircuitDoc {
     this.undoLabel = this.history.undoLabel;
     this.redoLabel = this.history.redoLabel;
     this.dirty = true;
-    this.dirtySinceSave = true;
     this.scheduleValidate();
   }
 
