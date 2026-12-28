@@ -44,8 +44,9 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 - **Measure everything:** a multimeter that behaves like a real one (measure a battery on its mA setting and the
   fuse is gone), a two-channel oscilloscope with a big screen, a function generator, voltage flags and current
   clamps, and live readouts of voltage, current and heat: just point at a part.
-- **Three ways to look:** the breadboard, the schematic, and what the charges are actually doing, plus close-ups of
-  the inside of a part.
+- **Three ways to look:** the breadboard; the schematic, drawn up from your own wiring; and a landscape in which
+  height is voltage, where batteries lift charges up and everything else lets them come down. And you can look inside
+  a part: see electrons fall into holes and light fly off in an LED, or the crowd on the plates of a capacitor.
 - **Share circuits** as a link and remix other people's.
 - **Optional learning layers:** Field Guide, starter scenarios, challenges, live narration, discoveries, and a bridge
   to Silicon Sandbox: build logic gates out of transistors.
@@ -68,6 +69,8 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 | Measure                                     | Point at a part, hole or wire while powered; or wire up a multimeter or an oscilloscope  |
 | Set a multimeter, oscilloscope or generator | Click its dial and buttons, scroll over it or its knobs, or use the panel on the right   |
 | Find out why a part broke, and replace it   | **Why?** in the message, the Problems bar under the bench, or double-click the part      |
+| Look at the circuit another way             | <kbd>1</kbd> bench, <kbd>2</kbd> schematic, <kbd>3</kbd> charges                         |
+| Look inside the selected part               | <kbd>I</kbd>, or **Look inside** in the panel on the right                               |
 
 ## Tech stack
 
@@ -129,7 +132,7 @@ If you fork the project under a different repository name, change `base` in `vit
 - [x] Phase 5: breaking things (heat, damage, diagnostics with fixes, Problems panel)
 - [x] Phase 6: instruments and chips (multimeter, oscilloscope, function generator, probes, bench supply, 555,
       op-amp, regulators)
-- [ ] Phase 7: views (schematic, charges, part close-ups)
+- [x] Phase 7: views (schematic, charges, part close-ups)
 - [ ] Phase 8: learning layers and polish (Field Guide, scenarios, challenges, narration, discoveries)
 
 ## Contributing

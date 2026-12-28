@@ -29,6 +29,10 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 | `src/engine/diagnose/`     | Why things break, and fixes worked out from the circuit              |
 | `src/ui/bench/`            | The bench: camera, scene and hit tests, edits, sprites, renderer     |
 | `src/ui/sandbox/`          | The workbench screen: canvas, drawer, inspector, top bar, dialogs    |
+| `src/ui/views/`            | The schematic and the charges as views: camera, pointer, tooltips    |
+| `src/ui/schematic/`        | Drawing up a schematic from a netlist, and its symbols               |
+| `src/ui/charges/`          | The landscape in which height is voltage                             |
+| `src/ui/inside/`           | Close-ups: what goes on inside each kind of part                     |
 | `src/circuits/`            | Ready-made circuits (the first circuit, the empty bench)             |
 | `src/content/` _(Phase 8)_ | Field Guide entries, scenarios and challenges                        |
 
@@ -327,6 +331,42 @@ click, drag or scroll); those changes are kept with the circuit but are not undo
 The run bar pauses and steps time, sets the speed from 10× down to 1/10,000 slow motion,
 restarts from zero, and rewinds through the last minute along a timeline of snapshots.
 
+## Other ways to look
+
+The circuit is only ever edited on the bench. The other views are worked out from the same netlist and the
+same frames, share the bench's selection, and let you work buttons, switches and knobs. A
+`DiagramController` (`ui/views/diagram.svelte.ts`) handles pointer, keys and camera for both, and
+`DiagramCanvas` their frame loop. Pointing at a line of the schematic lights up the metal on the bench it
+stands for, and the other way round (`state/pointed.svelte.ts`).
+
+**The schematic** is drawn up from the netlist, never from where things lie on the bench.
+
+1. `units.ts` says which symbols a part becomes (a relay is a coil and its contacts), and `items.ts` which
+   nets their pins are on.
+2. `rank.ts` decides which net goes above which: what is higher in voltage goes higher on the page. It takes
+   that from the wiring and not from the voltages of the moment, so the drawing stays put when a switch
+   closes.
+3. `arrange.ts` puts the symbols in columns, where lines are short and cross little.
+4. `layout.ts` measures it all out. Every net is one level line, every upright line has an `x` of its own, so
+   lines of different nets can cross but never touch. The tests read finished drawings back and compare them
+   with the netlist, for the ready-made circuits and for hundreds of random ones.
+
+**The charges** are a landscape in which height is voltage. Every net is a level stretch at the height of
+its voltage and every part leads from one to another in a column of its own (`terrain.ts`), so nothing gets
+in the way of anything else whatever the voltages do. `relief.ts` turns volts into heights and moves them
+smoothly; `pieces.ts` draws a battery as a lift, a resistor as a slope with pegs in it, an LED as a drop
+with a flash at the bottom, a transistor as a sluice that a trickle opens. `tales.ts` says what is happening
+in a part right now. For electrons the whole landscape is upside down.
+
+**Close-ups** (`ui/inside/`) show the inside of one part below the bench. A `CloseUp` is a title, a few
+sentences, a sum and a picture of 160×88 art pixels, all of them functions of `Inside`: what the simulation
+knows about that part at this moment (voltage and current at each leg, readouts, heat, damage). So an LED
+gives as much light as its current, a capacitor has as many charges on its plates as its voltage says, and a
+relay's lever moves when it really pulls in. `Motion` adds up how far things have moved, so they speed up
+and slow down without jumping, and stand still while time does. The sentences claim things (a hot filament
+has so many times its cold resistance, a relay needs this much current), and the tests check them against the
+simulator. In a breadboard the picture follows the strip that carries the most.
+
 ## Testing
 
 - **Unit tests** (Vitest) cover the engine (units, circuits, netlists, DC and transient
@@ -338,11 +378,14 @@ restarts from zero, and rewinds through the last minute along a timeline of snap
   the camera, share links and the starter circuits (the first circuit lights its LED at
   about 15 mA), the live view (voltage colours, the same current all the way round a
   series loop, current direction, dot motion, LED brightness), smoke, the instruments (readings against hand
-  calculations, triggering, dials found by position whichever way they lie), and the problem list.
+  calculations, triggering, dials found by position whichever way they lie), the problem list, and the other
+  views: schematics that connect exactly what the circuit connects, a landscape in which nothing overlaps, and
+  close-ups of every part in every state, whose claims are checked against the simulation.
 - **End-to-end tests** (Playwright) boot the app, check the start menu and that settings
   survive a reload, build and undo on the workbench, open a share link, keep the circuit
   across a reload, switch the bench on to read the LED's current from the worker, and burn
   that LED: read why, carry out the fix, replace it after a reload, and rewind to before it. They blow the
-  fuse of a multimeter and mend it, and let the oscilloscope find a signal by itself.
+  fuse of a multimeter and mend it, let the oscilloscope find a signal by itself, look at a circuit in all
+  three views, and look inside its parts.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.
