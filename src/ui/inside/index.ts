@@ -73,7 +73,10 @@ export function insideOf(
     text(leg) {
       const k = legs.get(leg);
       if (!on || !p || k === undefined) return '';
-      return swing(leg) ? flagText(live, p.legs[k]!.net) : voltsText(v(leg));
+      if (swing(leg)) return flagText(live, p.legs[k]!.net);
+      // (Less than a millivolt is what leaks through an open contact.)
+      const volts = v(leg);
+      return voltsText(Math.abs(volts) < 1e-3 ? 0 : volts);
     },
     swing,
     busy: on && !!p?.legs.map((l) => swing(l.name)).some((x) => x !== null),
@@ -88,6 +91,32 @@ export function insideOf(
     strips: board ? stripsOf(part, nl, live) : [],
   };
 }
+
+/** What there is to say about a close-up right now. */
+export interface Tale {
+  title: string;
+  /** How such a part works at all. */
+  about: string;
+  /** What goes on in this one. */
+  now: string;
+  /** The sum behind it, or nothing. */
+  sum: string;
+}
+
+export const NO_TALE: Tale = { title: '', about: '', now: '', sum: '' };
+
+export function tell(up: CloseUp, s: Inside): Tale {
+  const say = (t: string | ((s: Inside) => string)): string => (typeof t === 'function' ? t(s) : t);
+  return {
+    title: say(up.title),
+    about: say(up.about),
+    now: up.now(s),
+    sum: s.on ? (up.sum?.(s) ?? '') : '',
+  };
+}
+
+export const sameTale = (a: Tale, b: Tale): boolean =>
+  a.now === b.now && a.sum === b.sum && a.title === b.title && a.about === b.about;
 
 /** Draw a close-up with its top left corner at the canvas's, `scale` screen pixels to an art pixel. */
 export function drawInside(

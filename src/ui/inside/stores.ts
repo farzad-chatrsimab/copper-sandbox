@@ -408,11 +408,9 @@ const battery: CloseUp = {
     p.stream('a', way(0, y, 24, y), amps);
     p.stream('b', way(lithium ? 134 : 122, y, W, y), amps);
     p.header('+', '-');
-    p.say(lithium ? 'MnO2' : 'MnO2', 44, 78, FOG, 'center');
-    p.say(lithium ? 'lithium' : 'zinc', 106, 78, FOG, 'center');
-    // All of its cells.
-    if (cells > 1)
-      for (let k = 0; k < cells; k++) p.block(W - 3 - (cells - k) * 5, 80, 3, 4, k === 0 ? AMBER : SLATE);
+    p.say('MnO2', 44, 78, FOG, 'center');
+    p.say(lithium ? 'lithium' : 'zinc', cells > 1 ? 96 : 106, 78, FOG, 'center');
+    if (cells > 1) p.say(`1 of ${cells}`, W - 6, 78, STEEL, 'right');
   },
 };
 

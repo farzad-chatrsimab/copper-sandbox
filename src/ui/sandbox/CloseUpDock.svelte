@@ -7,17 +7,16 @@
   import {
     closeUpOf,
     drawInside,
-    drawSign,
     H,
     insideOf,
     Motion,
-    SIGN,
-    SIGNS,
+    NO_TALE,
+    sameTale,
+    tell,
     W,
-    type CloseUp,
-    type Inside,
-    type Sign,
+    type Tale,
   } from '../inside';
+  import Signs from '../inside/Signs.svelte';
   import { doc } from '../state/doc.svelte';
   import { settings } from '../state/settings.svelte';
   import { sim } from '../state/sim.svelte';
@@ -36,23 +35,7 @@
   const label = $derived(doc.scene.labels.get(id) ?? '');
 
   /** What is said about it right now. */
-  interface Tale {
-    title: string;
-    about: string;
-    now: string;
-    sum: string;
-  }
-  let tale = $state<Tale>({ title: '', about: '', now: '', sum: '' });
-
-  function tell(up: CloseUp, s: Inside): Tale {
-    const say = (t: string | ((s: Inside) => string)): string => (typeof t === 'function' ? t(s) : t);
-    return {
-      title: say(up.title),
-      about: say(up.about),
-      now: up.now(s),
-      sum: s.on ? (up.sum?.(s) ?? '') : '',
-    };
-  }
+  let tale = $state.raw<Tale>(NO_TALE);
 
   // ------------------------------------------------------------------ the picture
 
@@ -86,7 +69,7 @@
     if (sim.running && now - told < TELL_EVERY) return;
     told = now;
     const next = tell(closeUp, s);
-    if (JSON.stringify(next) !== JSON.stringify(tale)) tale = next;
+    if (!sameTale(next, tale)) tale = next;
   }
 
   $effect(() => {
@@ -136,24 +119,6 @@
       raf = 0;
     };
   });
-
-  // ------------------------------------------------------------------ the signs
-
-  const signs = $derived<readonly Sign[]>(
-    closeUp ? [...closeUp.signs.filter((s) => s !== 'current'), 'current'] : [],
-  );
-
-  function sign(el: HTMLCanvasElement, which: Sign) {
-    const paint = (): void => {
-      const k = Math.round(2 * Math.max(1, window.devicePixelRatio || 1));
-      el.width = SIGN.w * k;
-      el.height = SIGN.h * k;
-      const ctx = el.getContext('2d', { alpha: false });
-      if (ctx) drawSign(ctx, which, k);
-    };
-    paint();
-    return { destroy: onPaletteChange(paint) };
-  }
 </script>
 
 {#if part && closeUp}
@@ -199,11 +164,7 @@
         <p class="now">{tale.now}</p>
         {#if tale.sum}<p class="sum">{tale.sum}</p>{/if}
         <p>{tale.about}</p>
-        <ul aria-label="What is in the picture">
-          {#each signs as s (s)}
-            <li><canvas use:sign={s} aria-hidden="true"></canvas> {SIGNS[s]}</li>
-          {/each}
-        </ul>
+        <Signs signs={closeUp.signs} />
       </div>
     </div>
   </div>
@@ -276,26 +237,6 @@
     background: var(--c0);
     border-left: 4px solid var(--c9);
     color: var(--ui-text);
-  }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 6px 0 2px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 14px;
-    font-size: 15px;
-    color: var(--ui-text-dim);
-  }
-  li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  li canvas {
-    flex: none;
-    width: 26px;
-    height: 18px;
   }
   .dock.below {
     flex-direction: column;

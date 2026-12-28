@@ -524,7 +524,7 @@ const speaker: CloseUp = {
     if (hz > 15 && loud > 0.001)
       return `The current turns round ${Math.round(hz).toLocaleString('en-GB')} times a second, and the cone goes along with it (shown much slower here).`;
     if (still(s.i('a'))) return 'No current, so the cone rests in the middle. You hear nothing.';
-    return 'A steady current pushes the cone to one side and holds it there. You hear a click when that starts and stops, and nothing in between.';
+    return 'The current pushes the cone to one side, and holds it there for as long as it flows. If it jumps you hear a click. For a note, it has to go to and fro at least 20 times a second.';
   },
   sum(s) {
     const { hz = 0 } = s.r;

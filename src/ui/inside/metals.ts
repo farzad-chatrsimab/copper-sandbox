@@ -202,7 +202,13 @@ const pot: CloseUp = {
     const across = s.v('a') - s.v('b');
     if (s.damage || s.busy || Math.abs(s.i('w')) > 0.02 * Math.abs(s.i('a')) || Math.abs(across) < 1e-3)
       return '';
-    return `Hardly any current leaves at the wiper, so it divides the voltage: ${voltsText(Math.abs(across))} × ${ohmsText(b)} ÷ ${ohmsText(a + b)} = ${voltsText(Math.abs((across * b) / (a + b)))}`;
+    // Counted from the lower end, whichever that is.
+    const [below, low] = across > 0 ? [b, s.v('b')] : [a, s.v('a')];
+    const share = (Math.abs(across) * below) / (a + b);
+    return (
+      `Hardly any current leaves at the wiper, so it divides the voltage: ${voltsText(Math.abs(across))} × ${ohmsText(below)} ÷ ${ohmsText(a + b)} = ${voltsText(share)}` +
+      (Math.abs(low) < 0.01 ? '' : ' more than at the lower end')
+    );
   },
   signs: ['electron'],
   draw(p, s) {

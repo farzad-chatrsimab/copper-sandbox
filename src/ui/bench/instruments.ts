@@ -350,16 +350,15 @@ export function scopeFace(part: PartInstance, trace: Trace | undefined, second: 
 
 /** Numbers that change all the time can't be read: new ones come this often (s). */
 const TAG_EVERY = 0.2;
-const tags = new Map<string, { text: string; slot: number; since: number }>();
+const tags = new WeakMap<PartInstance, { text: string; slot: number; since: number }>();
 
 /** The reading on a voltage flag or a current clamp (an empty text: none). */
 export function tagFace(part: PartInstance, text: string, slot: number, clock: number): Sprite {
-  let t = tags.get(part.id);
+  let t = tags.get(part);
   // (The clock stands still while the circuit is paused: then every step counts.)
   if (!t || clock < t.since || clock === t.since || clock >= t.since + TAG_EVERY) {
-    if (tags.size > 200) tags.clear();
     t = { text: pixelText(text), slot, since: clock };
-    tags.set(part.id, t);
+    tags.set(part, t);
   }
   const { text: shown, slot: c } = t;
   const flag = part.type === 'flag';
