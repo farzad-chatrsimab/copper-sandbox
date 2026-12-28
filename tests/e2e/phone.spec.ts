@@ -57,6 +57,39 @@ test('a lesson and a close-up take turns, and the view keeps its room', async ({
   expect(await tall(bench)).toBeGreaterThan(170);
 });
 
+test('a close-up shows its picture and its words, however small the window', async ({ page }) => {
+  await page.goto('./#/sandbox?new=first');
+  await (await partWith(page, 'Look inside')).tap();
+  const closeUp = page.getByRole('region', { name: /^Inside/ });
+  await expect(closeUp).toBeVisible();
+  for (const [width, height] of [
+    [390, 780],
+    [360, 640],
+    [320, 568],
+    [520, 560],
+    [480, 400],
+    [700, 520],
+    [640, 360],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(async () => {
+      const box = (await closeUp.boundingBox())!;
+      for (const what of [
+        closeUp.getByRole('img').first().locator('canvas'),
+        closeUp.getByRole('button', { name: 'Close the close-up' }),
+      ]) {
+        const { x, y, width: w, height: h } = (await what.boundingBox())!;
+        const at = `${width} × ${height}`;
+        expect(x, at).toBeGreaterThanOrEqual(box.x);
+        expect(y, at).toBeGreaterThanOrEqual(box.y);
+        expect(x + w, at).toBeLessThanOrEqual(box.x + box.width);
+        expect(y + h, at).toBeLessThanOrEqual(box.y + box.height);
+      }
+      expect(await tall(closeUp.getByRole('group'))).toBeGreaterThan(40);
+    }).toPass({ timeout: 3000 });
+  }
+});
+
 test('on its side, the lesson goes beside the bench and a close-up covers it', async ({ page }) => {
   await page.setViewportSize(SIDEWAYS);
   await page.goto('./#/sandbox?scenario=one-transistor');

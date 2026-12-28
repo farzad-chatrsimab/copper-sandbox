@@ -92,25 +92,33 @@
 
   /** The words beside the picture, or below it where there is no room for that. */
   let beside = $state(true);
-  /** What the words get at least when they are beside it, with the gap (CSS pixels). */
-  const WORDS = 214;
+  /** What the words get at least, with the gap: beside the picture, or below it (CSS pixels). */
+  const COLUMN = 214;
+  const LINES = 124;
+  /** How much of the height the dock may take when the words are below the picture. */
+  const SHARE = 0.68;
+  /** What the view above it keeps in any case (`.stage` in Sandbox.svelte, CSS pixels). */
+  const VIEW = 180;
 
   /** As big as it goes in whole pixels. */
   function fit(): void {
     if (!dock) return;
-    const { paddingLeft, paddingTop } = getComputedStyle(dock);
+    const { paddingLeft, paddingTop, position } = getComputedStyle(dock);
     const w = dock.clientWidth - 2 * parseFloat(paddingLeft);
-    const h = dock.clientHeight - 2 * parseFloat(paddingTop);
-    beside = w > 520;
+    const all = dock.parentElement!.clientHeight;
+    const room = position === 'absolute' ? all : Math.min(SHARE * all, all - VIEW);
+    const below = Math.min(w / W, (room - 2 * parseFloat(paddingTop) - LINES) / H);
+    beside = w > 520 || (w - COLUMN) / W >= below;
     dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
-    const most = beside ? Math.min((w - WORDS) / W, h / H) : w / W;
+    const h = dock.clientHeight - 2 * parseFloat(paddingTop);
+    const most = beside ? Math.min((w - COLUMN) / W, h / H) : below;
     scale = Math.max(1, Math.floor(most * dpr + 0.01));
   }
 
   onMount(() => {
     fit();
     const ro = new ResizeObserver(fit);
-    if (dock) ro.observe(dock);
+    if (dock) for (const el of [dock, dock.parentElement!]) ro.observe(el);
     const off = onPaletteChange(invalidate);
     return () => {
       ro.disconnect();
@@ -126,6 +134,7 @@
   <div
     class="dock"
     class:below={!beside}
+    style:--share="{SHARE * 100}%"
     role="region"
     aria-label="Inside {label}"
     bind:this={dock}
@@ -243,10 +252,10 @@
     flex-direction: column;
     gap: 8px;
     height: auto;
-    max-height: 68%;
+    max-height: var(--share);
   }
-  /* A phone on its side has no room for more than this. */
-  @media (max-height: 499.98px) {
+  /* A phone on its side has no room for more than this, and neither has a very small one. */
+  @media (max-height: 499.98px), (max-width: 640px) and (max-height: 659.98px) {
     .dock,
     .dock.below {
       position: absolute;
