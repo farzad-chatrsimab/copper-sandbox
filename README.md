@@ -23,8 +23,15 @@ simulator in one. Put parts on a breadboard, wire them up, switch the power on a
 It is the sister app of [Silicon Sandbox](https://github.com/farzad-chatrsimab/silicon-sandbox), a sandbox for
 building and breaking computers. Silicon starts at logic gates; Copper is what the gates are made of.
 
-<!-- Screenshot / GIF placeholder: replace with a capture of the first circuit running. -->
-<p align="center"><em>[ screenshot coming soon ]</em></p>
+<p align="center">
+  <img src="docs/bench.png" width="820" alt="The workbench with the power on. A function generator feeds a bridge rectifier on a breadboard, dots of current run along the wires, a green LED shines, and an oscilloscope shows the humps that come out of the bridge. Beside the bench are things to try, and below it a line says in words what is going on.">
+</p>
+<p align="center">
+  <img src="docs/schematic.png" width="32%" alt="A battery, a resistor and two red LEDs as a schematic, with the voltage of every line.">
+  <img src="docs/charges.png" width="32%" alt="The same circuit as a landscape: a battery lifts charges up to 9 volts, and they come down a slope for the resistor and a step for each LED.">
+  <img src="docs/inside.png" width="32%" alt="The inside of one of the LEDs: electrons fall into holes in the middle, and light flies off.">
+</p>
+<p align="center"><em>One circuit seen three ways: its schematic, how high its voltages are, and the inside of an LED.</em></p>
 
 ## Features
 
@@ -48,8 +55,14 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
   height is voltage, where batteries lift charges up and everything else lets them come down. And you can look inside
   a part: see electrons fall into holes and light fly off in an LED, or the crowd on the plates of a capacitor.
 - **Share circuits** as a link and remix other people's.
-- **Optional learning layers:** Field Guide, starter scenarios, challenges, live narration, discoveries, and a bridge
-  to Silicon Sandbox: build logic gates out of transistors.
+- **Learn if you like, skip it if you don't.** Nothing is locked, and nothing comes in a fixed order.
+  - A **Field Guide** about every part and the ideas behind it. Its pictures are small circuits that really run, with
+    knobs to turn.
+  - **40 ready-made circuits** with things to try, from a first light to one bit of memory.
+  - **22 challenges**, judged by trying out what you built: whatever works is right. The last ones make logic gates out
+    of transistors, and that is where Silicon Sandbox starts.
+  - A **narrator** who says in words what is going on, and **36 discoveries** to come across.
+- **On a phone, too.** Everything can be built with nothing but your fingers.
 - **Chiptune sound effects, a CRT mode and palette themes.**
 
 ## Controls
@@ -64,6 +77,7 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 | Copy, cut, paste, duplicate, select all     | <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> / <kbd>D</kbd> / <kbd>A</kbd> |
 | Undo, redo, save                            | <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Y</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> |
 | Pan, zoom, fit                              | Drag the mat (or hold <kbd>Space</kbd>), scroll or pinch, <kbd>0</kbd>                   |
+| Do all that with your fingers               | A tap is a click; hold a part to see where it goes; two fingers move and enlarge         |
 | Power on and off, pause, step, step back    | <kbd>P</kbd>, <kbd>K</kbd>, <kbd>.</kbd>, <kbd>,</kbd>                                   |
 | Work a button, switch or knob while powered | Press and hold, click, or drag up and down (Shift-drag moves it)                         |
 | Measure                                     | Point at a part, hole or wire while powered; or wire up a multimeter or an oscilloscope  |
@@ -71,6 +85,8 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 | Find out why a part broke, and replace it   | **Why?** in the message, the Problems bar under the bench, or double-click the part      |
 | Look at the circuit another way             | <kbd>1</kbd> bench, <kbd>2</kbd> schematic, <kbd>3</kbd> charges                         |
 | Look inside the selected part               | <kbd>I</kbd>, or **Look inside** in the panel on the right                               |
+| Read up on the selected part                | **Read about it** in the panel on the right                                              |
+| Hear in words what is going on              | <kbd>T</kbd>, or **What's happening?** under the bench                                   |
 
 ## Tech stack
 
@@ -84,7 +100,7 @@ building and breaking computers. Silicon starts at logic gates; Copper is what t
 | Persistence     | IndexedDB (idb-keyval), localStorage, lz-string share links        |
 | Audio           | Web Audio API, synthesised on the fly                              |
 | Fonts           | Press Start 2P, Pixelify Sans, VT323 (self-hosted, OFL)            |
-| Tests           | Vitest (engine, solver, editor) and Playwright (end-to-end)        |
+| Tests           | Vitest (engine, editor, all that is taught) and Playwright (E2E)   |
 | Quality         | ESLint, Prettier, svelte-check                                     |
 
 ## Run it locally
@@ -133,7 +149,7 @@ If you fork the project under a different repository name, change `base` in `vit
 - [x] Phase 6: instruments and chips (multimeter, oscilloscope, function generator, probes, bench supply, 555,
       op-amp, regulators)
 - [x] Phase 7: views (schematic, charges, part close-ups)
-- [ ] Phase 8: learning layers and polish (Field Guide, scenarios, challenges, narration, discoveries)
+- [x] Phase 8: learning layers and polish (Field Guide, scenarios, challenges, narration, discoveries)
 
 ## Contributing
 

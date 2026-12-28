@@ -17,24 +17,26 @@ The engine never touches the DOM, so the same code runs in the worker, in unit t
 
 ## Source layout
 
-| Path                       | What lives there                                                     |
-| -------------------------- | -------------------------------------------------------------------- |
-| `src/styles/`              | The 16-colour palette, themes, design tokens and global CSS          |
-| `src/assets/`              | The 3×5 pixel font and the 12×12 pixel-art icons                     |
-| `src/audio/`               | Chiptune sound effects, synthesised with the Web Audio API           |
-| `src/ui/`                  | Screens: boot screen, start menu, settings, routing                  |
-| `src/ui/components/`       | Shared pieces: icons, pixel art, modal, toasts, page shell, hero art |
-| `src/ui/state/`            | App state: settings, toasts, the open circuit, undo, saves, links    |
-| `src/engine/`              | The analog engine: circuit format, compiler, solver, device models   |
-| `src/engine/diagnose/`     | Why things break, and fixes worked out from the circuit              |
-| `src/ui/bench/`            | The bench: camera, scene and hit tests, edits, sprites, renderer     |
-| `src/ui/sandbox/`          | The workbench screen: canvas, drawer, inspector, top bar, dialogs    |
-| `src/ui/views/`            | The schematic and the charges as views: camera, pointer, tooltips    |
-| `src/ui/schematic/`        | Drawing up a schematic from a netlist, and its symbols               |
-| `src/ui/charges/`          | The landscape in which height is voltage                             |
-| `src/ui/inside/`           | Close-ups: what goes on inside each kind of part                     |
-| `src/circuits/`            | Ready-made circuits (the first circuit, the empty bench)             |
-| `src/content/` _(Phase 8)_ | Field Guide entries, scenarios and challenges                        |
+| Path                   | What lives there                                                     |
+| ---------------------- | -------------------------------------------------------------------- |
+| `src/styles/`          | The 16-colour palette, themes, design tokens and global CSS          |
+| `src/assets/`          | The 3×5 pixel font and the 12×12 pixel-art icons                     |
+| `src/audio/`           | Chiptune sound effects, synthesised with the Web Audio API           |
+| `src/ui/`              | Screens: boot screen, start menu, settings, routing                  |
+| `src/ui/components/`   | Shared pieces: icons, pixel art, modal, toasts, page shell, hero art |
+| `src/ui/state/`        | App state: settings, toasts, the open circuit, undo, saves, links    |
+| `src/ui/pages/`        | The guide, the ready-made circuits, the challenges, the discoveries  |
+| `src/ui/guide/`        | A page of the Field Guide: its text, its moving picture, its knobs   |
+| `src/engine/`          | The analog engine: circuit format, compiler, solver, device models   |
+| `src/engine/diagnose/` | Why things break, and fixes worked out from the circuit              |
+| `src/ui/bench/`        | The bench: camera, scene and hit tests, edits, sprites, renderer     |
+| `src/ui/sandbox/`      | The workbench screen: canvas, drawer, inspector, top bar, dialogs    |
+| `src/ui/views/`        | The schematic and the charges as views: camera, pointer, tooltips    |
+| `src/ui/schematic/`    | Drawing up a schematic from a netlist, and its symbols               |
+| `src/ui/charges/`      | The landscape in which height is voltage                             |
+| `src/ui/inside/`       | Close-ups: what goes on inside each kind of part                     |
+| `src/circuits/`        | Benches in code: parts and wires in words, and tidy ways for wires   |
+| `src/content/`         | What there is to learn, as plain data, and the `Lab` that tries it   |
 
 ## Colours
 
@@ -57,6 +59,16 @@ Routes live after `#` (`src/ui/route.ts`), so GitHub Pages only ever serves `ind
 and a refresh never 404s. `public/404.html` sends any unknown path home. Settings are plain
 data, sanitised on load (`src/ui/state/settings-data.ts`) and saved to localStorage; the
 theme, CRT and reduced-motion classes are applied to `<html>` as they change.
+
+`App.svelte` is small and there at once: it shows the boot screen and fetches everything else
+(`ui/Pages.svelte`) behind it. If that can't be fetched, it says so and tries again when asked.
+The bench only appears once its circuit is there (from the autosave, a link or the ready-made ones),
+or after 1.5 s at the latest, so nobody begins to work on a bench that is about to be replaced.
+
+On small screens the panels lie over the bench and step aside when something else needs the room.
+There are two limits, the same everywhere: `narrow` is less than 900 px wide, `flat` less than 500 px
+high. A lesson and a close-up take turns there. The view keeps 180 px or more, and where there isn't
+even room for that, a close-up covers it until it is closed.
 
 ## The engine
 
@@ -158,8 +170,8 @@ light in parallel with its own junctions.
 The instruments are parts like any other, so measuring does to a circuit what it does on a real
 bench (`devices/instruments.ts`). A multimeter on volts is 10 MΩ, and drags down a voltage behind big
 resistors; on mA it is a small resistance and a fuse, which melts across a battery; on ohms it sends a
-small current of its own through whatever is between its leads. An oscilloscope is 1 MΩ and 15 pF at each
-input, and a function generator has 50 Ω inside.
+small current of its own through whatever is between its leads. An oscilloscope is 1 MΩ at each input, and a
+function generator has 50 Ω inside.
 
 - The **multimeter** smooths what it sees the way a real one does (true RMS on AC, with the square of the
   voltage averaged over each step), and picks its own range. `meterDisplay` turns the reading into what a
@@ -223,6 +235,9 @@ would help.
   from that moment on and also when the power comes on again, because a motor takes far more to
   start. In the same way, when a part that melted shorts out the battery, the first thing to
   know is whether a new one would melt too.
+- **On alternating voltage** both ends of the wave count: a resistor has to be enough at the top and
+  at the bottom of it, and turning a part round is no help when the voltage turns round as well. The
+  advice is then something that is: a bridge rectifier, a capacitor that works either way.
 - So the numbers in a fix belong to this circuit: they were measured in it or tried out on the
   copy. Remedies that need new wiring (a diode across a coil, a Zener at a gate) are the
   standard ones. A fix is a sentence, with the sum in it where there is one, and usually data
@@ -275,6 +290,23 @@ preview live and record a single undo step when the pointer comes up.
 
 The **controller** (`ui/bench/controller.svelte.ts`) turns pointer, touch and keyboard
 input into those commands (place, move, turn, wire, bend, paste, nudge, pan and zoom).
+A part that is put down or moved goes where it is held if every leg over a breadboard has a
+hole there, and otherwise slips into the nearest place where all of them do (`Scene.landing`),
+a chip astride the groove.
+
+**Fingers** do what the mouse does, with a few differences:
+
+- A finger hides what it points at. So a part, some copies or the end of a wire can be seen for as
+  long as the finger is held, and land when it is lifted.
+- Two fingers always move and enlarge the picture. Whatever the first of them had begun is undone,
+  and what was waiting to be put down goes on waiting.
+- A finger is thick. It may miss a hole by 20 px, a stroke over a breadboard moves the picture
+  unless the board is selected, and where the holes are less than 14 px apart it is told to
+  enlarge the bench first.
+- It can't point at things without touching them, so a tap says what a mouse would have read before.
+  Two taps are a double-click. The controller notices them itself, and opens the settings only once
+  the second one is over, or the end of it would press a button in there.
+
 The **renderer** (`ui/bench/render.ts`) draws the mat, boards, parts, wires, notes and
 overlays onto one canvas each frame it is asked for, using pixel-art sprites
 (`ui/bench/sprites.ts`) painted once per part type and properties into offscreen
@@ -289,12 +321,12 @@ everything that comes back in, from links, files or saves, is checked and repair
 ## Power on
 
 `ui/state/sim.svelte.ts` connects the workbench to the runner. **Power on** starts a
-module Web Worker (or, where workers are missing, runs the runner on the page) and sends
-it the circuit; from then on every edit is sent too, at most once a frame, and the runner
-applies it without a restart: property changes live, rewiring by rebuilding with the
-charges, speeds and temperatures carried across. Frames come back about 30 times a second.
-Each frame is paired with the netlist of the exact circuit version it was computed from,
-so a frame that arrives just after an edit is still drawn correctly.
+module Web Worker (or, where workers are missing or the worker's file can't be fetched, runs the
+runner on the page) and sends it the circuit; from then on every edit is sent too, at most once
+a frame, and the runner applies it without a restart: property changes live, rewiring by
+rebuilding with the charges, speeds and temperatures carried across. Frames come back about 30
+times a second. Each frame is paired with the netlist of the exact circuit version it was
+computed from, so a frame that arrives just after an edit is still drawn correctly.
 
 The bench draws a frame in layers (`ui/bench/live.ts`):
 
@@ -367,6 +399,55 @@ and slow down without jumping, and stand still while time does. The sentences cl
 has so many times its cold resistance, a relay needs this much current), and the tests check them against the
 simulator. In a breadboard the picture follows the strip that carries the most.
 
+## Learning layers
+
+Everything there is to learn lies beside the bench and never in its way: nothing is locked, and
+nothing needs anything else. It is plain data in `src/content/` (texts, circuits, small functions)
+without a line of Svelte, so the tests can read it and run it as well.
+
+- **Texts** use a pinch of Markdown (`rich.ts`), which is turned into plain data that a component
+  draws. No HTML gets through. Links go to a page of the guide (`led`), a ready-made circuit
+  (`scenario:blinks`), a challenge (`challenge:not`) or out to the web.
+- **Benches** are written the way one would say it at a real one (`src/circuits/bench.ts`): a resistor
+  across `+5` and `a5`, an LED from `e5` to `e6`. `route.ts` finds a tidy way for every wire, and the
+  same bench always gets the same wires.
+- **The `Lab`** (`lab.ts`) runs a copy of a circuit with nobody watching: let time go by, turn a knob,
+  hold a button, read the voltage at `'chip.out'`, see what broke. The moving pictures of the guide run
+  on it, challenges are judged with it, and the tests use it to check what the texts claim.
+
+**The Field Guide** (`guide/`) has a page for every part in the drawer and one for each of the ideas
+behind them: what it is, what it is like, and the sums under the hood. Nearly all of them have a moving
+picture, a `Demo`: a small circuit with knobs of its own that really runs, for as long as it can be seen, on
+a bench or as a look inside one of its parts. From the workbench a page opens over the bench, with a way
+back (`ui/state/reader.svelte.ts`), and `problems.ts` knows which page helps with which problem.
+
+**Ready-made circuits** (`scenarios/`) come with things to try and with what is behind them. Opening one
+never costs anybody their work: a bench that was worked on is put aside, up to five of them, and can be
+brought back (`ui/state/persist.ts`).
+
+**Challenges** (`challenges/`) are benches with something missing. `judge` (`attempt.ts`) tries out a copy
+of what somebody built. It finds the parts that the task is about, by their name, then by where they came
+from, then because there is no other of their kind. Then it turns the knobs, holds the buttons and reads
+what it needs. How a circuit does its job is nobody's business: whatever works is right, as long as nothing
+breaks or is pushed too hard and nobody has brought more batteries than there were. It all happens in a
+worker, a new one for every try, which is simply stopped when nobody wants to know any more
+(`ui/state/judge.svelte.ts`). And because a second of some circuits would take minutes to work out, the judge
+runs out of patience after 12 s and says so.
+
+**The narrator and the discoveries** (`story/`) watch the same frames that the bench draws.
+
+- A `Moment` is one frame with the questions that somebody who watches would ask: how much goes through
+  this, how much stands across that?
+- The `Observer` has a word for what every part does ("shines", "turns"), notices what goes on and off in a
+  steady rhythm, and what was done by hand.
+- The `Narrator` keeps in mind what it last said about each part and, when it is its turn again, tells what
+  is different now. So it never lags behind. Once everything has settled it says where the current goes, what
+  it meets on its way and what that costs.
+- The `Explorer` looks out for all discoveries at once, whatever somebody builds.
+
+Solved challenges and discoveries are kept in localStorage (`ui/state/progress-data.ts`), for their own sake:
+nothing depends on them.
+
 ## Testing
 
 - **Unit tests** (Vitest) cover the engine (units, circuits, netlists, DC and transient
@@ -380,12 +461,20 @@ simulator. In a breadboard the picture follows the strip that carries the most.
   series loop, current direction, dot motion, LED brightness), smoke, the instruments (readings against hand
   calculations, triggering, dials found by position whichever way they lie), the problem list, and the other
   views: schematics that connect exactly what the circuit connects, a landscape in which nothing overlaps, and
-  close-ups of every part in every state, whose claims are checked against the simulation.
+  close-ups of every part in every state, whose claims are checked against the simulation. The bench is worked
+  with a made-up mouse and made-up fingers, and parts are held all over a board to see where they land.
+- **What is taught is tested, too.** Every ready-made circuit has to do what its texts say. For the guide, the
+  tests quote a sentence with a number in it and then try it out, so one can't change without the other. Every
+  challenge can be solved and isn't solved at the beginning. Circuits that are quite different but work have to be
+  accepted, and those that are nearly right turned down, with the reason. Every discovery can be made, and the
+  narrator is listened to while circuits run, switch, blink and break.
 - **End-to-end tests** (Playwright) boot the app, check the start menu and that settings
   survive a reload, build and undo on the workbench, open a share link, keep the circuit
   across a reload, switch the bench on to read the LED's current from the worker, and burn
   that LED: read why, carry out the fix, replace it after a reload, and rewind to before it. They blow the
   fuse of a multimeter and mend it, let the oscilloscope find a signal by itself, look at a circuit in all
-  three views, and look inside its parts.
+  three views, and look inside its parts. They read the guide, solve a challenge with the mouse, make a
+  discovery, and build a circuit on a phone with nothing but fingers. And they see to it that the app copes with
+  a bad connection, a worker that can't be loaded and a storage that never answers.
 - `npm run lint`, `npm run check` (svelte-check and `tsc`) and `npm run build` run in CI on
   every push.
