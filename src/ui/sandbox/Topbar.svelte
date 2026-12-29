@@ -8,6 +8,8 @@
 
   interface Props {
     controller: BenchController;
+    /** What the zoom buttons work on. */
+    view: { zoomLevel: number; zoom: (dir: 1 | -1) => void; fit: () => void };
     drawerOpen: boolean;
     inspectorOpen: boolean;
     ontoggledrawer: () => void;
@@ -19,6 +21,7 @@
   }
   let {
     controller: ctl,
+    view,
     drawerOpen,
     inspectorOpen,
     ontoggledrawer,
@@ -108,16 +111,16 @@
       class="btn btn-ghost btn-icon"
       aria-label="Zoom out"
       title="Zoom out (−)"
-      onclick={() => ctl.zoom(-1)}
+      onclick={() => view.zoom(-1)}
     >
       <Icon name="zoomOut" size={24} />
     </button>
-    <span class="level mono" aria-live="polite">{Math.round((ctl.zoomLevel / 24) * 100)}%</span>
+    <span class="level mono" aria-live="polite">{Math.round((view.zoomLevel / 24) * 100)}%</span>
     <button
       class="btn btn-ghost btn-icon"
       aria-label="Zoom in"
       title="Zoom in (+)"
-      onclick={() => ctl.zoom(1)}
+      onclick={() => view.zoom(1)}
     >
       <Icon name="zoomIn" size={24} />
     </button>
@@ -125,7 +128,7 @@
       class="btn btn-ghost btn-icon"
       aria-label="Fit the circuit in view"
       title="Fit (0)"
-      onclick={() => ctl.fit()}
+      onclick={() => view.fit()}
     >
       <Icon name="fit" size={24} />
     </button>
@@ -141,14 +144,14 @@
       <Icon name="open" size={24} />
     </button>
     <button
-      class="btn btn-ghost btn-icon"
+      class="btn btn-ghost btn-icon save"
       aria-label="Save to My circuits"
       title="Save (Ctrl+S)"
       onclick={onsave}
     >
       <Icon name="save" size={24} />
     </button>
-    <button class="btn btn-primary btn-sm share" onclick={() => ondialog('share')}>
+    <button class="btn btn-primary btn-sm share" aria-label="Share" onclick={() => ondialog('share')}>
       <Icon name="share" size={16} /> <span>Share</span>
     </button>
     <button
@@ -227,6 +230,22 @@
   }
   @media (max-width: 520px) {
     .zoom {
+      display: none;
+    }
+  }
+  /* Phones: everything has to fit in 320 px. (My circuits saves too, and the bench saves itself.) */
+  @media (max-width: 420px) {
+    .topbar,
+    .group {
+      gap: 0;
+      padding: 0 2px;
+    }
+    .topbar .btn {
+      min-width: 0;
+      margin: 0;
+      padding-inline: 4px;
+    }
+    .save {
       display: none;
     }
   }

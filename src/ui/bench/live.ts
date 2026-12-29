@@ -1,20 +1,45 @@
 /**
  * What a powered circuit looks like on the bench: voltages as colours under the metal
  * (wires and the strips inside the breadboard), current as dots moving along wires, strips
- * and through parts, glowing LEDs and bulbs, spinning motors, singing buzzers, held buttons
- * and pulled-in relays.
+ * and through parts, glowing LEDs and bulbs, spinning motors, singing buzzers, held buttons,
+ * pulled-in relays, and parts that get too hot (their smoke is in smoke.ts).
  *
  * Everything is worked out from a {@link LiveFrame}; only the dots' positions carry over
  * from frame to frame ({@link Flow}).
  */
-import { CurrentSolver, rotate, type Netlist, type PartInstance, type Pt, type SimFrame } from '../../engine';
-import { LEDS } from '../../engine/parts/models';
+import {
+  CurrentSolver,
+  damageOf,
+  formatSI,
+  PART_DEFS,
+  rotate,
+  type CompiledPart,
+  type Netlist,
+  type PartInstance,
+  type Pt,
+  type SimFrame,
+} from '../../engine';
+import { heatSpec } from '../../engine/parts/heat';
+import { arrayLeds, ledBrightness, LEDS } from '../../engine/parts/models';
 import { SLOT } from '../../styles/palette';
 import { color, VOLT_NEGATIVE, VOLT_RAMP } from '../../styles/tokens';
 import { LOD_BLOCKS, type Camera } from './camera';
-import type { Scene } from './scene';
+import { meterFace, scopeFace, tagFace, waveSpot } from './instruments';
+import { AP, drawSprite, num } from './painter';
+import { segmentDistance, type Scene } from './scene';
+import { SEGMENT_BARS } from './sprites';
 
-const { VOID, BONE, AMBER, SKY, LIME, INK } = SLOT;
+const { VOID, BONE, AMBER, SKY, LIME, INK, BRICK, COPPER, FOG } = SLOT;
+
+/**
+ * Less current than a multimeter can show (amps) counts as none at all: an open switch or a
+ * burnt LED still lets a few nanoamps through.
+ */
+export const NO_AMPS = 1e-7;
+/** And less than this (volts) is what leaks through things that are off. */
+export const NO_VOLTS = 5e-7;
+export const ampsText = (amps: number): string =>
+  formatSI(Math.abs(amps) < NO_AMPS ? 0 : Math.abs(amps), 'A');
 
 /** One frame from the simulation, with what is needed to draw it. */
 export interface LiveFrame {
@@ -57,6 +82,40 @@ export function liveFrame(frame: SimFrame, netlist: Netlist): LiveFrame {
   return { frame, netlist, edges, vmax };
 }
 
+/** Whether anything else is connected to a leg (a flag stuck on it doesn't count). */
+export const joined = (nl: Netlist, part: CompiledPart, leg: number): boolean =>
+  !!nl.nets[part.legs[leg]!.net]?.legs.some(
+    (l) => l.part !== part.index && nl.parts[l.part]!.type !== 'flag',
+  );
+
+/** The current in a wire (amps, from its end a to its end b), or null when it isn't in the circuit. */
+export function wireAmps(live: LiveFrame, scene: Scene, id: string): number | null {
+  const k = live.netlist.wireNet.get(id);
+  const wire = scene.wireById.get(id)?.wire;
+  if (k === undefined || !wire) return null;
+  const net = live.netlist.nets[k]!;
+  const j = net.edges.findIndex((e) => e.kind === 'wire' && e.ref === id);
+  const amps = live.edges[k]?.[j];
+  if (amps === undefined) return null;
+  const [x, y] = net.points[net.edges[j]!.a]!;
+  return wire.a[0] === x && wire.a[1] === y ? amps : -amps;
+}
+
+/** The wire a current clamp is around, if any. */
+export function clampedWire(scene: Scene, part: PartInstance): string | null {
+  let best: string | null = null;
+  let least = 0.45;
+  for (const w of scene.wires) {
+    for (let k = 1; k < w.pts.length; k++) {
+      const d = segmentDistance(part.x, part.y, w.pts[k - 1]!, w.pts[k]!);
+      if (d >= least) continue;
+      least = d;
+      best = w.wire.id;
+    }
+  }
+  return best;
+}
+
 /** What to show, from the settings. */
 export interface LiveStyle {
   volts: boolean;
@@ -65,9 +124,37 @@ export interface LiveStyle {
   electrons: boolean;
   /** Seconds since power on, real time (for wobbles and blinks). */
   clock: number;
+  /** Simulated seconds that go by in a real one. */
+  speed: number;
 }
 
 // ------------------------------------------------------------------ voltages
+
+/**
+ * Whether a voltage went up and down so much within one frame that its average says little
+ * about it: then what counts is between what it moves.
+ */
+export function swings(live: LiveFrame, net: number | undefined): [number, number] | null {
+  if (net === undefined || net < 0) return null;
+  const lo = live.frame.vLow[net] ?? NaN;
+  const hi = live.frame.vHigh[net] ?? NaN;
+  return hi - lo > Math.max(0.05, 0.2 * Math.max(Math.abs(lo), Math.abs(hi))) ? [lo, hi] : null;
+}
+
+/** A voltage in the few characters that fit on a flag: "4.98 V", "±5 V", "0-4.9 V". */
+export function flagText(live: LiveFrame, net: number | undefined): string {
+  const range = swings(live, net);
+  const v = netVolts(live, net);
+  if (Number.isNaN(v)) return '';
+  if (!range) return formatSI(Math.abs(v) < NO_VOLTS ? 0 : v, 'V');
+  const [lo, hi] = range;
+  const most = Math.max(Math.abs(lo), Math.abs(hi));
+  const [scale, unit] = most < 1 ? [1000, 'mV'] : [1, 'V'];
+  const short = (x: number): string =>
+    String(Number((Math.abs(x) < most / 50 ? 0 : x * scale).toPrecision(2)));
+  if (Math.abs(lo + hi) < (hi - lo) * 0.05) return `±${short(hi)} ${unit}`;
+  return `${short(lo)}${lo < -most / 50 ? '..' : '-'}${short(hi)} ${unit}`;
+}
 
 /** The palette slot for a voltage, on a ramp from 0 V (blue) to the circuit's highest (red). */
 export function voltSlot(v: number, vmax: number): number | null {
@@ -77,7 +164,7 @@ export function voltSlot(v: number, vmax: number): number | null {
   return VOLT_RAMP[Math.round(t * (VOLT_RAMP.length - 1))]!;
 }
 
-const netVolts = (live: LiveFrame, net: number | undefined): number =>
+export const netVolts = (live: LiveFrame, net: number | undefined): number =>
   net === undefined || net < 0 ? NaN : (live.frame.vAvg[net] ?? NaN);
 
 /** Colour the metal strips inside the breadboard that carry something (drawn under parts). */
@@ -144,6 +231,9 @@ export interface Segment {
 /** Less than this and no dots move (amps). */
 const QUIET = 2e-6;
 
+/** Parts with nothing to see between their two leads. */
+const SOURCES: ReadonlySet<string> = new Set(['battery', 'supply', 'solar', 'generator']);
+
 /** Every path current takes: wires, breadboard strips, and through each part. */
 export function segments(scene: Scene, live: LiveFrame): Segment[] {
   const out: Segment[] = [];
@@ -168,7 +258,7 @@ export function segments(scene: Scene, live: LiveFrame): Segment[] {
     });
   });
   for (const p of nl.parts) {
-    if (p.legs.length < 2 || p.type === 'battery') continue;
+    if (p.legs.length < 2 || SOURCES.has(p.type)) continue;
     const at = (l: { x: number; y: number }): Pt => [l.x, l.y];
     if (p.legs.length === 2) {
       out.push({
@@ -278,7 +368,20 @@ function onPart(part: PartInstance, dx: number, dy: number): Pt {
   return [part.x + rx, part.y + ry];
 }
 
-function glow(
+/** The middle of a part's body: where it glows and smokes. */
+export function heartOf(part: PartInstance): Pt {
+  const b = PART_DEFS[part.type]?.body(part.props) ?? { x: 0, y: 0, w: 1, h: 1 };
+  // The outline includes the legs, which stick out at the bottom.
+  return onPart(part, b.x + b.w / 2, b.y + b.h * 0.45);
+}
+
+/** How badly a part is overheating: 0 up to the hottest it is made for, 1 where it breaks. */
+export function overheat(part: PartInstance, celsius: number | undefined): number {
+  const spec = celsius === undefined ? null : heatSpec(part.type, part.props);
+  return spec ? Math.min(1, Math.max(0, (celsius! - spec.max) / (spec.fail - spec.max))) : 0;
+}
+
+export function glow(
   ctx: CanvasRenderingContext2D,
   cam: Camera,
   at: Pt,
@@ -301,11 +404,29 @@ function glow(
   ctx.globalAlpha = 1;
 }
 
-/** How bright an LED is for a current: visible from about 0.1 mA, full at 15 mA. */
-export function ledBrightness(amps: number): number {
-  if (amps <= 5e-5) return 0;
-  return Math.min(1, Math.pow(amps / 0.015, 0.55));
+/** Sound on its way out, to the right of a point. */
+export function ripples(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  from: Pt,
+  clock: number,
+  loud: number,
+): void {
+  const at = cam.toScreen(...from);
+  ctx.strokeStyle = color(BONE);
+  ctx.lineWidth = Math.max(1, cam.zoom / 12);
+  const k = (clock * 3) % 1;
+  for (let i = 0; i < 3; i++) {
+    ctx.globalAlpha = Math.max(0, (0.9 - (i + k) * 0.3) * loud);
+    ctx.beginPath();
+    ctx.arc(at.x - cam.zoom * 0.8, at.y, (0.4 + (i + k) * 0.45) * cam.zoom, -0.6, 0.6);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 }
+
+/** Things that go on working when one bit of them is broken. */
+const HALF_BROKEN: ReadonlySet<string> = new Set(['rgb', 'display', 'meter']);
 
 export function drawLiveParts(
   ctx: CanvasRenderingContext2D,
@@ -320,8 +441,14 @@ export function drawLiveParts(
     const shape = scene.byId.get(p.id);
     if (!shape) continue;
     const part = shape.part;
-    if (part.props.dead) continue;
     const r = frame.readouts[p.id] ?? {};
+    const hot = overheat(part, r.celsius);
+    if (hot > 0) {
+      const at = heartOf(part);
+      glow(ctx, cam, at, 1.5 + hot, BRICK, 0.2 + 0.45 * hot);
+      glow(ctx, cam, at, 0.9, COPPER, 0.6 * hot);
+    }
+    if (damageOf(part.type, part.props) && !HALF_BROKEN.has(p.type)) continue;
     switch (p.type) {
       case 'led': {
         const b = ledBrightness(frame.i[p.legBase] ?? 0);
@@ -330,6 +457,46 @@ export function drawLiveParts(
         const dome = onPart(part, 0.5, -1.9);
         glow(ctx, cam, dome, 1.1 + 1.4 * b, slot, 0.35 + 0.5 * b);
         glow(ctx, cam, dome, 0.55, BONE, 0.25 + 0.6 * b);
+        break;
+      }
+      case 'rgb': {
+        // Three colours of light on top of each other mix.
+        const dome = onPart(part, 1.5, -2);
+        let all = 0;
+        ctx.globalCompositeOperation = 'lighter';
+        for (const { leg, led } of arrayLeds(p.type, null)) {
+          const b = ledBrightness(frame.i[p.legBase + p.legs.findIndex((l) => l.name === leg)] ?? 0);
+          if (b > 0) glow(ctx, cam, dome, 1.2 + 1.5 * b, led.slot, 0.3 + 0.55 * b);
+          all = Math.max(all, b);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+        if (all > 0) glow(ctx, cam, dome, 0.45, BONE, 0.2 + 0.4 * all);
+        break;
+      }
+      case 'display': {
+        arrayLeds(p.type, part.props.color).forEach(({ leg, led }, i) => {
+          const b = ledBrightness(frame.i[p.legBase + p.legs.findIndex((l) => l.name === leg)] ?? 0);
+          if (b <= 0) return;
+          const [x, y, w, h] = SEGMENT_BARS[i]!;
+          const a = cam.toScreen(...onPart(part, x / AP, y / AP));
+          const z = cam.toScreen(...onPart(part, (x + w) / AP, (y + h) / AP));
+          glow(ctx, cam, onPart(part, (x + w / 2) / AP, (y + h / 2) / AP), 1.1, led.slot, 0.35 * b);
+          ctx.globalAlpha = 0.35 + 0.65 * b;
+          ctx.fillStyle = color(led.slot);
+          ctx.fillRect(Math.min(a.x, z.x), Math.min(a.y, z.y), Math.abs(z.x - a.x), Math.abs(z.y - a.y));
+          ctx.globalAlpha = 1;
+        });
+        break;
+      }
+      case 'supply': {
+        // A red lamp beside the display: it is holding the current back.
+        if (!r.limiting) break;
+        const at = onPart(part, -4.9, -1.1);
+        const s = cam.toScreen(...at);
+        const size = Math.max(3, Math.round(cam.zoom * 0.35));
+        glow(ctx, cam, at, 1, BRICK, 0.6);
+        ctx.fillStyle = color(BRICK);
+        ctx.fillRect(s.x - size / 2, s.y - size / 2, size, size);
         break;
       }
       case 'bulb': {
@@ -342,20 +509,47 @@ export function drawLiveParts(
       }
       case 'buzzer': {
         const amps = frame.i[p.legBase] ?? 0;
-        if (amps < 0.003) break;
-        // Sound waves rippling out to the right.
-        const at = cam.toScreen(...onPart(part, 3.6, -2));
-        ctx.strokeStyle = color(BONE);
-        ctx.lineWidth = Math.max(1, cam.zoom / 12);
-        const k = (style.clock * 3) % 1;
-        for (let i = 0; i < 3; i++) {
-          const rr = (0.4 + (i + k) * 0.45) * cam.zoom;
-          ctx.globalAlpha = Math.max(0, 0.9 - (i + k) * 0.3);
-          ctx.beginPath();
-          ctx.arc(at.x - cam.zoom * 0.8, at.y, rr, -0.6, 0.6);
-          ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
+        if (amps >= 0.003) ripples(ctx, cam, onPart(part, 3.6, -2), style.clock, 1);
+        break;
+      }
+      case 'speaker': {
+        if (!r.loud) break;
+        const [x, y] = heartOf(part);
+        ripples(ctx, cam, [x + 1.2, y], style.clock, Math.min(1, 0.25 + r.loud));
+        break;
+      }
+      case 'meter': {
+        const lcd = meterFace(part, r);
+        if (lcd) drawSprite(ctx, cam, lcd, part.x, part.y, part.rot);
+        break;
+      }
+      case 'scope':
+        drawSprite(ctx, cam, scopeFace(part, frame.traces[p.id], joined(nl, p, 1)), part.x, part.y, part.rot);
+        break;
+      case 'generator': {
+        // Where it is in its round, unless that is too quick to see.
+        if (r.phase === undefined || num(part.props.hz, 1) * style.speed > 4) break;
+        const [x, y] = waveSpot(part.props, r.phase);
+        const spot = onPart(part, (x + 0.5) / AP, (y + 0.5) / AP);
+        glow(ctx, cam, spot, 0.6, LIME, 0.7);
+        const s = cam.toScreen(...spot);
+        const size = Math.max(3, Math.round((cam.zoom / AP) * 3));
+        ctx.fillStyle = color(BONE);
+        ctx.fillRect(Math.round(s.x - size / 2), Math.round(s.y - size / 2), size, size);
+        break;
+      }
+      case 'flag': {
+        const { net } = p.legs[0]!;
+        const text = joined(nl, p, 0) ? flagText(live, net) : '';
+        const tag = tagFace(part, text, voltSlot(netVolts(live, net), live.vmax) ?? FOG, style.clock);
+        drawSprite(ctx, cam, tag, part.x, part.y, part.rot);
+        break;
+      }
+      case 'clamp': {
+        const wire = clampedWire(scene, part);
+        const amps = wire === null ? null : wireAmps(live, scene, wire);
+        const text = amps === null ? '' : ampsText(amps);
+        drawSprite(ctx, cam, tagFace(part, text, AMBER, style.clock), part.x, part.y, part.rot);
         break;
       }
       case 'button': {
@@ -397,7 +591,7 @@ export function drawLiveParts(
         const h = Math.max(2, cam.zoom * 0.18);
         ctx.fillStyle = color(INK);
         ctx.fillRect(s.x, s.y, w, h);
-        ctx.fillStyle = color(style.clock % 1 < 0.5 ? SLOT.BRICK : AMBER);
+        ctx.fillStyle = color(style.clock % 1 < 0.5 ? BRICK : AMBER);
         ctx.fillRect(s.x, s.y, Math.max(1, w * Math.max(0, soc) * 4), h);
         break;
       }

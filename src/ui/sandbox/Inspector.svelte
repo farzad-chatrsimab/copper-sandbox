@@ -1,9 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { sfx } from '../../audio/sfx';
+  import { entryOfPart } from '../../content/guide';
   import {
     bandName,
     formatSI,
+    legName,
     PART_DEFS,
     pointKey,
     resistorBands,
@@ -18,20 +20,33 @@
   import type { BenchController } from '../bench/controller.svelte';
   import { describePoint } from '../bench/scene';
   import { WIRE_COLORS } from '../bench/sprites';
+  import GuideLink from '../components/GuideLink.svelte';
   import Icon from '../components/Icon.svelte';
   import { partValue } from '../describe';
+  import { closeUpOf } from '../inside';
   import { ChangeItems, cloneNote, clonePart, cloneWire, RenameCircuit } from '../state/commands';
   import { doc } from '../state/doc.svelte';
+  import { finger } from '../state/finger';
+  import { problems } from '../state/problems.svelte';
   import LiveReadings from './LiveReadings.svelte';
+  import MeterPanel from './MeterPanel.svelte';
   import NumberField from './NumberField.svelte';
+  import ProblemCard from './ProblemCard.svelte';
+  import ScopePanel from './ScopePanel.svelte';
   import { partPreview } from './preview';
 
   interface Props {
     controller: BenchController;
-    /** Bumped to move keyboard focus into the inspector (double-click, Enter). */
+    /** Bumped to move the focus into the inspector (double-click, Enter). */
     focusToken: number;
+    /** The oscilloscope shown big below the bench, if any. */
+    bigScope: string | null;
+    onbigscope: (id: string | null) => void;
+    /** The part whose inside is shown below the bench, if any. */
+    inside: string | null;
+    oninside: (id: string | null) => void;
   }
-  let { controller: ctl, focusToken }: Props = $props();
+  let { controller: ctl, focusToken, bigScope, onbigscope, inside, oninside }: Props = $props();
 
   let root: HTMLElement;
 
@@ -60,11 +75,19 @@
   const count = $derived(doc.selection.parts.size + doc.selection.wires.size + doc.selection.notes.size);
   const def = $derived(part ? PART_DEFS[part.type] : undefined);
   const label = $derived(part ? (doc.scene.labels.get(part.id) ?? part.id) : '');
+  /** What is wrong with it: broken, pushed too hard, wired up oddly. */
+  const wrong = $derived(part ? problems.about(part.id) : []);
 
   $effect(() => {
     void focusToken;
     if (!focusToken) return;
-    void tick().then(() => root?.querySelector<HTMLElement>('input, textarea, select, button')?.focus());
+    void tick().then(() => {
+      if (!root) return;
+      const field = root.querySelector<HTMLElement>('input, textarea, select, button');
+      // On a phone, a field brings up a keyboard that covers half of this. (A note is there to be
+      // written on.)
+      (finger.current && !root.querySelector('textarea') ? root : field)?.focus();
+    });
   });
 
   // ---------------------------------------------------------------- editing
@@ -87,6 +110,14 @@
     next.props[spec.key] = value;
     changePart(next, `Change ${spec.label.toLowerCase()}`, `prop:${part.id}:${spec.key}`);
     sfx.play('tick');
+  }
+
+  /** Several settings at once, from the panel of an instrument. */
+  function setProps(props: PartInstance['props'], what: string): void {
+    if (!part) return;
+    const next = clonePart(part);
+    Object.assign(next.props, props);
+    changePart(next, what, `prop:${part.id}:${Object.keys(props).join()}`);
   }
 
   function setLabel(text: string): void {
@@ -168,12 +199,12 @@
         for (const l of nl.nets[netIndex]?.legs ?? []) {
           const other = nl.parts[l.part];
           if (!other || (other.id === part.id && l.leg === i)) continue;
-          others.push(
-            `${other.label} ${other.legs[l.leg]?.label.split(' (')[0]?.toLowerCase() ?? ''}`.trim(),
-          );
+          others.push(`${other.label} ${legName(other.legs[l.leg]?.label ?? '')}`.trim());
         }
       }
-      return { name: leg.label, where, others, loose: !hole && where === 'not plugged in' };
+      // (A leg that may be left out is nothing to worry about.)
+      const loose = where === 'not plugged in' && !leg.optional;
+      return { name: leg.label, where, others, loose };
     });
   });
 
@@ -199,10 +230,17 @@
 
   const NOTE_COLORS = [SLOT.AMBER, SLOT.LIME, SLOT.PATINA, SLOT.SKY, SLOT.COPPER, SLOT.BONE];
 
-  const visibleProps = $derived(def ? def.props.filter((p) => !p.hidden) : []);
+  /** Settings that an instrument's own panel has knobs for. */
+  const ON_PANEL: Record<string, readonly string[]> = {
+    meter: ['dial'],
+    scope: ['time', 'volts1', 'volts2', 'zero1', 'zero2'],
+  };
+  const visibleProps = $derived(
+    def ? def.props.filter((p) => !p.hidden && !ON_PANEL[def.type]?.includes(p.key)) : [],
+  );
 </script>
 
-<aside class="inspector scroll" aria-label="Inspector" bind:this={root}>
+<aside class="inspector scroll" aria-label="Inspector" tabindex="-1" bind:this={root}>
   {#if part && def}
     <header class="head">
       <span class="pic">
@@ -222,8 +260,47 @@
       </div>
     </header>
     <p class="blurb">{def.blurb}</p>
+    {@const page = entryOfPart(part.type)}
+    <div class="more">
+      {#if closeUpOf(part.type)}
+        {@const open = inside === part.id}
+        <button
+          class="btn btn-sm look"
+          aria-pressed={open}
+          title="{open ? 'Close the close-up' : 'What goes on in there?'} (I)"
+          onclick={() => oninside(open ? null : part.id)}
+        >
+          <Icon name="dive" size={16} /> Look inside
+        </button>
+      {/if}
+      {#if page}
+        <GuideLink class="btn btn-sm" title="What it is for, and how it works" id={page.id}>
+          <Icon name="book" size={16} /> Read about it
+        </GuideLink>
+      {/if}
+    </div>
 
-    <LiveReadings {part} />
+    {#if wrong.length}
+      <section aria-label="Problems with {label}">
+        {#each wrong as d (d.key)}
+          <ProblemCard problem={d} controller={ctl} />
+        {/each}
+      </section>
+    {/if}
+
+    {#if part.type === 'meter'}
+      <MeterPanel {part} onset={setProps} />
+    {:else if part.type === 'scope'}
+      {@const big = bigScope === part.id}
+      {#if big}
+        <button class="btn btn-sm" onclick={() => onbigscope(null)}>
+          <Icon name="close" size={16} /> Put the big screen away
+        </button>
+      {:else}
+        <ScopePanel {part} onset={setProps} onbig={() => onbigscope(part.id)} />
+      {/if}
+    {/if}
+    {#if def.category !== 'board'}<LiveReadings {part} />{/if}
 
     {#if bands}
       <section>
@@ -430,15 +507,21 @@
       <h3>How the bench works</h3>
       <ul>
         <li>
-          Each short column of five holes (<b>a–e</b>, <b>f–j</b>) is one metal strip underneath. Hover a hole
-          to see its strip light up.
+          Each short column of five holes (<b>a–e</b>, <b>f–j</b>) is one metal strip underneath.
+          {finger.current ? 'Hold a part over them' : 'Hover a hole'} to see its strip light up.
         </li>
         <li>
           The long rails along the edges carry <b class="plus">+</b> and <b class="minus">−</b> from end to end.
         </li>
-        <li>Drag from a hole or a loose leg to run a wire. Click the mat on the way to add bends.</li>
-        <li>Select something and press <kbd>R</kbd> to turn it, <kbd>Delete</kbd> to remove it.</li>
-        <li>Double-click a part to change it here.</li>
+        {#if finger.current}
+          <li>Drag from a hole or a loose leg to run a wire, or tap where it begins and where it ends.</li>
+          <li>Tap a part or a wire twice to change, turn or delete it here.</li>
+          <li>Two fingers move and enlarge the bench.</li>
+        {:else}
+          <li>Drag from a hole or a loose leg to run a wire. Click the mat on the way to add bends.</li>
+          <li>Select something and press <kbd>R</kbd> to turn it, <kbd>Delete</kbd> to remove it.</li>
+          <li>Double-click a part to change it here.</li>
+        {/if}
       </ul>
     </section>
   {/if}
@@ -494,6 +577,10 @@
     margin: 0;
     color: var(--ui-text-dim);
     font-size: 16px;
+  }
+  .look[aria-pressed='true'] {
+    --btn-bg: var(--ui-accent);
+    --btn-fg: var(--c0);
   }
   section {
     display: flex;
@@ -562,10 +649,16 @@
   .legs .loose span {
     color: var(--ui-warn);
   }
+  .more,
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .more :global(a) {
+    text-decoration: none;
+  }
+  .actions {
     margin-top: 4px;
   }
   .swatches {

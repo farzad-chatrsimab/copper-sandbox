@@ -1,11 +1,18 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { IconName } from '../assets/icons';
   import { sfx } from '../audio/sfx';
+  import { CHALLENGES } from '../content/challenges';
+  import { DISCOVERIES } from '../content/story';
+  import { SCENARIOS } from '../content/scenarios';
   import HeroArt from './components/HeroArt.svelte';
   import Icon from './components/Icon.svelte';
   import { href } from './route';
+  import { doc } from './state/doc.svelte';
+  import { loadAutosave } from './state/persist';
+  import { progress } from './state/progress.svelte';
   import { settings } from './state/settings.svelte';
+  import { discovered } from './state/story.svelte';
 
   interface Item {
     icon: IconName;
@@ -15,32 +22,33 @@
     primary?: boolean;
   }
 
-  interface Props {
-    /** Show a "Continue" entry when an autosaved circuit exists. */
-    canContinue?: boolean;
-  }
-  let { canContinue = false }: Props = $props();
+  /** What is on the bench: the circuit in memory, or the one that was saved last time. */
+  let bench = $state(doc.loads ? doc.circuit.name : null);
 
   /** The sister app: the same family, one level up from transistors. */
   const SISTER = 'https://farzad-chatrsimab.github.io/silicon-sandbox/';
 
+  const solved = CHALLENGES.filter((c) => c.id in progress.data.solved).length;
+  const found = discovered().length;
+
   const items: Item[] = $derived([
-    ...(canContinue
-      ? [
+    ...(bench === null
+      ? []
+      : [
           {
             icon: 'play',
             title: 'Continue',
-            blurb: 'Back to the bench you left',
+            blurb: `Back to your bench: ${bench}`,
             href: href('sandbox'),
+            primary: true,
           } as Item,
-        ]
-      : []),
+        ]),
     {
       icon: 'led',
       title: 'First circuit',
       blurb: 'A battery, a resistor and an LED, ready to switch on',
       href: href('sandbox', [], { new: 'first' }),
-      primary: !canContinue,
+      primary: bench === null,
     },
     {
       icon: 'breadboard',
@@ -51,10 +59,25 @@
     {
       icon: 'layers',
       title: 'Starter scenarios',
-      blurb: 'Load a ready-made circuit and remix it',
+      blurb: `${SCENARIOS.length} ready-made circuits to play with and rebuild`,
       href: href('scenarios'),
     },
-    { icon: 'flag', title: 'Challenges', blurb: 'Optional puzzles, just for fun', href: href('challenges') },
+    {
+      icon: 'flag',
+      title: 'Challenges',
+      blurb: solved
+        ? `${solved} of ${CHALLENGES.length} puzzles solved`
+        : `${CHALLENGES.length} puzzles, just for fun`,
+      href: href('challenges'),
+    },
+    {
+      icon: 'star',
+      title: 'Discoveries',
+      blurb: found
+        ? `${found} of ${DISCOVERIES.length} found so far`
+        : `${DISCOVERIES.length} things that are worth seeing once`,
+      href: href('discoveries'),
+    },
     { icon: 'book', title: 'Field Guide', blurb: 'Read about any part or idea', href: href('guide') },
     { icon: 'settings', title: 'Settings', blurb: 'Sound, CRT, colours, motion', href: href('settings') },
   ]);
@@ -71,8 +94,16 @@
     e.preventDefault();
   }
 
-  onMount(() => {
-    list.querySelector<HTMLAnchorElement>('a')?.focus();
+  const focusFirst = () => list.querySelector<HTMLAnchorElement>('a')?.focus();
+
+  onMount(async () => {
+    focusFirst();
+    if (bench !== null) return;
+    const first = document.activeElement;
+    bench = (await loadAutosave())?.circuit.name ?? null;
+    await tick();
+    // (Unless somebody was faster and is already further down.)
+    if (bench !== null && document.activeElement === first) focusFirst();
   });
 </script>
 

@@ -10,7 +10,7 @@ A clear description of the bug. A short GIF or screenshot helps a lot.
 
 **How to reproduce**
 
-1. Load … (a share link is perfect: File → Share link)
+1. Load … (a share link is perfect: the **Share** button at the top right)
 2. Click …
 3. See …
 

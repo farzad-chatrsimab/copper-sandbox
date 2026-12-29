@@ -9,11 +9,15 @@
 import { sfx } from '../../audio/sfx';
 import {
   bodyOf,
+  damageOf,
+  legName,
   legsOf,
   PART_DEFS,
   pointKey,
   resolveProps,
+  type FixAction,
   type NoteInstance,
+  type PartChange,
   type PartInstance,
   type Props,
   type Pt,
@@ -22,6 +26,7 @@ import {
   type WireInstance,
 } from '../../engine';
 import { SLOT } from '../../styles/palette';
+import { SIGNAL } from '../../styles/tokens';
 import { partTitle } from '../describe';
 import {
   AddItems,
@@ -33,6 +38,7 @@ import {
   type Items,
 } from '../state/commands';
 import { doc } from '../state/doc.svelte';
+import { nameNet, pointed } from '../state/pointed.svelte';
 import { sim } from '../state/sim.svelte';
 import {
   NO_SELECTION,
@@ -45,6 +51,7 @@ import {
 } from '../state/selection';
 import { Camera, DEFAULT_ZOOM, nearestStep, ZOOM_STEPS, type XY } from './camera';
 import {
+  changedParts,
   itemsBounds,
   moveSet,
   newNote,
@@ -59,16 +66,20 @@ import {
   turnAbout,
   type MoveSet,
 } from './edits';
+import { flip, HANDS_ON, HANDS_ON_HINT, turn, turnTo } from './hands';
+import { knobAt } from './instruments';
 import { emptyOverlay, minimapFrame, minimapNeeded, minimapRect, type Overlay, type Tone } from './render';
-import { describePoint, type Pick, type Scene } from './scene';
+import { around, describePoint, type Pick, type Scene } from './scene';
 import { wireColorName } from './sprites';
 
+/** This far, and it is a drag: with a mouse, and with a finger (CSS pixels). */
 const DRAG_THRESHOLD = 4;
-
-const partType = (scene: Scene, id: string) => scene.byId.get(id)?.part.type ?? '';
+const FINGER_THRESHOLD = 8;
+/** Holes nearer to each other than this are too small for a finger (CSS pixels). */
+const FINGER_CELL = 14;
 
 export interface ControllerHooks {
-  /** Double-click on a part: show its settings. */
+  /** Double-click on a part or a wire: show its settings. */
   inspect?: (id: string) => void;
   /** Double-click on a note: edit its text. */
   editNote?: (id: string) => void;
@@ -97,17 +108,30 @@ type Mode =
 
 type PressMode = { kind: 'press'; screen: XY; world: XY; pick: Pick; shift: boolean; touch: boolean };
 
-/** Parts you can work by hand while the circuit runs. */
-const HANDS_ON = new Set(['button', 'pot', 'switch', 'slide']);
+/** Instruments with a display that says it all. */
+const SHOWS = new Set(['meter', 'scope']);
 
-/** What the pointer can do to a part while the circuit runs. */
-const HANDS_ON_HINT: Record<string, string> = {
-  button: 'Press and hold it. (Shift-drag to move it.)',
-  switch: 'Click to flip it. (Drag to move it.)',
-  slide: 'Click to slide it across. (Drag to move it.)',
-  pot: 'Drag up or down, or scroll, to turn the knob. (Shift-drag to move it.)',
-  ldr: 'Scroll over it to shine more or less light on it.',
-  ntc: 'Scroll over it to warm it up or cool it down.',
+/** Colours of the leads that come with an instrument. */
+const LEADS: Record<string, number> = {
+  'meter.v': SLOT.BRICK,
+  'meter.a': SLOT.BRICK,
+  'meter.com': SLOT.INK,
+  'scope.1': SIGNAL.ch1,
+  'scope.2': SIGNAL.ch2,
+  'scope.gnd': SLOT.INK,
+};
+
+/** What the pointer can do on the bench besides working a part. */
+const BENCH_HINT: Record<string, string> = {
+  button: '(Shift-drag to move it.)',
+  switch: '(Drag to move it.)',
+  slide: '(Drag to move it.)',
+  pot: '(Shift-drag to move it.)',
+  tilt: '(Drag to move it.)',
+  reed: '(Drag to move it.)',
+  meter: 'Click its dial, or scroll, to choose what it measures.',
+  scope: 'Scroll over it for more or less time per square, or over a knob. Its Auto button finds the signal.',
+  generator: 'Scroll over it to make it faster or slower; its small knob sets how high the wave is.',
 };
 
 interface PointerInfo {
@@ -133,7 +157,7 @@ export class BenchController {
 
   cursor = $state('default');
   /** Tooltip for the thing under the pointer. */
-  tip = $state<{ x: number; y: number; text: string } | null>(null);
+  tip = $state.raw<{ x: number; y: number; text: string; pick: Pick } | null>(null);
   /** One line about what the pointer is over or what is going on. */
   status = $state('');
   /** A part from the drawer is following the pointer. */
@@ -143,7 +167,14 @@ export class BenchController {
   zoomLevel = $state(DEFAULT_ZOOM);
   wireColor = $state<WireColor>('auto');
 
+  /** It was a finger that touched the bench last: it needs more room than a mouse, and other words. */
+  touch = false;
+
   private mode: Mode = { kind: 'idle' };
+  /** A finger is on what is about to be put down. That happens when it is lifted. */
+  private holding = false;
+  /** What was about to be put down when two fingers took over. */
+  private waiting: Mode | null = null;
   private pointers = new Map<number, PointerInfo>();
   private pinch: { dist: number; mid: XY; zoom: number; cam: XY } | null = null;
   private lastPointer: XY | null = null;
@@ -152,6 +183,8 @@ export class BenchController {
   private canvas: HTMLElement | null = null;
   private wheelAcc = 0;
   private lastClick = { time: 0, x: 0, y: 0 };
+  /** What the second of two taps opens as soon as it is over. */
+  private opens: Pick | null = null;
 
   constructor(private hooks: ControllerHooks = {}) {}
 
@@ -177,9 +210,18 @@ export class BenchController {
     return [Math.round(w.x), Math.round(w.y)];
   }
 
-  /** Pick radius in cells: about 9 CSS pixels, never less than 0.3 or more than 0.45 cells. */
+  /**
+   * Pick radius in cells: about 9 CSS pixels, never less than 0.3 or more than 0.45 cells. For a
+   * finger it is about 20 pixels, and so much that there is nothing to miss between two holes.
+   */
   private get tolerance(): number {
-    return Math.min(0.45, Math.max(0.3, 9 / this.camera.zoom));
+    const [px, most] = this.touch ? [20, 0.75] : [9, 0.45];
+    return Math.min(most, Math.max(0.3, px / this.camera.zoom));
+  }
+
+  /** What to do next, in words for the mouse or for a finger. (A phone has room for about eight.) */
+  private say(mouse: string, finger: string): void {
+    this.status = this.touch ? finger : mouse;
   }
 
   private inside(p: XY): boolean {
@@ -202,6 +244,8 @@ export class BenchController {
     const p = this.local(e);
     this.pointers.set(e.pointerId, { x: p.x, y: p.y, type: e.pointerType });
     this.lastPointer = p;
+    this.touch = e.pointerType === 'touch';
+    this.opens = null;
     this.hideTip();
     if (this.pointers.size === 2) {
       this.startPinch();
@@ -227,18 +271,11 @@ export class BenchController {
     }
     if (e.button !== 0) return;
 
-    if (m.kind === 'place') {
-      this.updateGhost(p);
-      this.finishPlace(e.shiftKey);
-      return;
-    }
-    if (m.kind === 'paste') {
-      this.updatePaste(p);
-      this.finishPaste();
-      return;
-    }
-    if (m.kind === 'wire' && m.sticky) {
-      this.stickyClick(p, e);
+    if (this.pending) {
+      // Nobody can see where it goes before a finger is there. So it only shows that for now.
+      this.holding = this.touch;
+      if (this.holding) this.follow(p);
+      else this.putDown(p, e);
       return;
     }
     const w = this.world(p);
@@ -257,10 +294,38 @@ export class BenchController {
     this.mode = press;
   }
 
+  /** Something is waiting for the next click: a part, some copies or the end of a wire. */
+  private get pending(): boolean {
+    const m = this.mode;
+    return m.kind === 'place' || m.kind === 'paste' || (m.kind === 'wire' && m.sticky);
+  }
+
+  /** Until then it goes where the pointer goes. */
+  private follow(p: XY): void {
+    const m = this.mode;
+    if (m.kind === 'place') this.updateGhost(p);
+    else if (m.kind === 'paste') this.updatePaste(p);
+    else if (m.kind === 'wire') {
+      m.cursor = this.grid(p);
+      this.updateWire(m);
+    }
+  }
+
+  private putDown(p: XY, e: PointerEvent): void {
+    const m = this.mode;
+    if (m.kind === 'wire') return this.stickyClick(p, e);
+    this.follow(p);
+    if (m.kind === 'place') this.finishPlace(e.shiftKey);
+    else this.finishPaste();
+  }
+
   /** Start working a part by hand; false when it is not that kind of part. */
   private handsOn(id: string, p: XY, press: PressMode): boolean {
     const part = this.scene.byId.get(id)?.part;
-    if (!part || !HANDS_ON.has(part.type) || part.props.dead) return false;
+    if (!part || part.props.dead) return false;
+    const knob = knobAt(part, press.world);
+    // (The knobs of an oscilloscope only turn: by scrolling.)
+    if (knob ? part.type === 'scope' && knob !== 'auto' : !HANDS_ON.has(part.type)) return false;
     switch (part.type) {
       case 'button':
         sim.press(id, true);
@@ -277,21 +342,10 @@ export class BenchController {
     }
   }
 
-  /** Flip a switch or slide switch while running. */
-  private flip(id: string): void {
+  /** Flip a switch, or work an instrument, where it was clicked while running. */
+  private flip(id: string, w: XY): void {
     const part = this.scene.byId.get(id)?.part;
-    if (!part) return;
-    const label = this.scene.labels.get(id) ?? 'the switch';
-    if (part.type === 'switch') {
-      const on = !part.props.on;
-      sim.setLive(id, { on });
-      this.status = `${label} is ${on ? 'on' : 'off'}.`;
-    } else {
-      const right = !part.props.right;
-      sim.setLive(id, { right });
-      this.status = `${label}: slider to the ${right ? 'right' : 'left'}.`;
-    }
-    sfx.play('click');
+    if (part) this.status = flip(part, this.scene.labels.get(id) ?? 'The switch', knobAt(part, w));
   }
 
   /** Turn a knob, shine more light, warm up a thermistor (mouse wheel over it while running). */
@@ -303,31 +357,9 @@ export class BenchController {
     const part = this.scene.byId.get(pick.part)?.part;
     if (!part || part.props.dead) return false;
     const up = (e.deltaY || -e.deltaX) < 0;
-    const label = this.scene.labels.get(part.id) ?? part.type;
-    switch (part.type) {
-      case 'pot': {
-        const turn =
-          Math.round(Math.min(1, Math.max(0, Number(part.props.turn ?? 0.5) + (up ? 0.05 : -0.05))) * 100) /
-          100;
-        sim.setLive(part.id, { turn });
-        this.status = `${label} knob: ${Math.round(turn * 100)} %.`;
-        return true;
-      }
-      case 'ldr': {
-        const lux = Math.min(100000, Math.max(0.1, Number(part.props.lux ?? 300) * (up ? 1.5 : 1 / 1.5)));
-        const rounded = Number(lux.toPrecision(2));
-        sim.setLive(part.id, { lux: rounded });
-        this.status = `Light on ${label}: ${rounded} lx.`;
-        return true;
-      }
-      case 'ntc': {
-        const celsius = Math.min(150, Math.max(-40, Number(part.props.celsius ?? 25) + (up ? 5 : -5)));
-        sim.setLive(part.id, { celsius });
-        this.status = `${label} is at ${celsius} °C.`;
-        return true;
-      }
-    }
-    return false;
+    const said = turn(part, this.scene.labels.get(part.id) ?? part.type, up, knobAt(part, w));
+    if (said !== null) this.status = said;
+    return said !== null;
   }
 
   pointerMove(e: PointerEvent): void {
@@ -338,7 +370,10 @@ export class BenchController {
       info.y = p.y;
     }
     this.lastPointer = p;
+    this.touch = e.pointerType === 'touch';
     const m = this.mode;
+    // (One of two fingers may stay a little longer. It has nothing to do any more.)
+    if (this.touch && (m.kind === 'idle' || (this.pending && !this.holding))) return;
     switch (m.kind) {
       case 'pinch':
         this.movePinch();
@@ -355,7 +390,7 @@ export class BenchController {
         this.redraw();
         return;
       case 'press':
-        if (Math.hypot(p.x - m.screen.x, p.y - m.screen.y) >= DRAG_THRESHOLD) this.beginDrag(m, p);
+        if (this.dragged(m, p)) this.beginDrag(m, p);
         return;
       case 'band':
         m.end = this.world(p);
@@ -365,8 +400,7 @@ export class BenchController {
         this.updateMove(m, p);
         return;
       case 'wire':
-        m.cursor = this.grid(p);
-        this.updateWire(m);
+        this.follow(p);
         return;
       case 'end':
         this.updateEnd(m, p);
@@ -376,25 +410,22 @@ export class BenchController {
         return;
       case 'place':
         m.moved = true;
-        this.updateGhost(p);
+        this.follow(p);
         return;
       case 'paste':
-        this.updatePaste(p);
+        this.follow(p);
         return;
       case 'resize':
         this.updateResize(m, p);
         return;
       case 'knob': {
-        const turn = Math.round(Math.min(1, Math.max(0, m.start + (m.y - p.y) / 150)) * 100) / 100;
         const part = this.scene.byId.get(m.part)?.part;
-        if (part && Number(part.props.turn) !== turn) {
-          sim.setLive(m.part, { turn });
-          this.status = `${this.scene.labels.get(m.part) ?? 'Knob'}: ${Math.round(turn * 100)} %.`;
-        }
+        if (part)
+          this.status = turnTo(part, this.scene.labels.get(m.part) ?? 'The', m.start + (m.y - p.y) / 150);
         return;
       }
       case 'flip':
-        if (Math.hypot(p.x - m.press.screen.x, p.y - m.press.screen.y) >= DRAG_THRESHOLD) {
+        if (this.dragged(m.press, p)) {
           this.mode = m.press;
           this.beginDrag(m.press, p);
         }
@@ -404,15 +435,29 @@ export class BenchController {
     }
   }
 
+  /** Whether the pointer has gone so far that it is more than a click. */
+  private dragged(m: PressMode, p: XY): boolean {
+    const far = Math.hypot(p.x - m.screen.x, p.y - m.screen.y);
+    return far >= (m.touch ? FINGER_THRESHOLD : DRAG_THRESHOLD);
+  }
+
   pointerUp(e: PointerEvent): void {
     this.pointers.delete(e.pointerId);
     const p = this.local(e);
     const m = this.mode;
+    if (this.holding) {
+      this.holding = false;
+      // Off the bench: then it was not meant to be.
+      if (this.inside(p)) this.putDown(p, e);
+      else this.cancel();
+      return;
+    }
     switch (m.kind) {
       case 'pinch':
         if (this.pointers.size < 2) {
           this.pinch = null;
-          this.mode = { kind: 'idle' };
+          this.mode = this.waiting ?? { kind: 'idle' };
+          this.waiting = null;
           // Settle on the nearest zoom step so the pixel art stays crisp.
           const z = ZOOM_STEPS[nearestStep(this.camera.zoom)]!;
           this.camera.zoomAt(z, this.width / 2, this.height / 2);
@@ -467,31 +512,35 @@ export class BenchController {
         return;
       case 'flip':
         this.mode = { kind: 'idle' };
-        this.flip(m.part);
+        this.flip(m.part, m.press.world);
         return;
     }
   }
 
   pointerLeave(): void {
-    if (this.mode.kind === 'idle') {
+    // (A finger always leaves when it is lifted, and what came of it can still be read.)
+    if (this.mode.kind === 'idle' && !this.touch) {
       this.setOverlay({ hoverPart: null, hoverWire: null, strips: [], rings: [] });
       this.hideTip();
       this.status = '';
+      pointed.clear('bench');
     }
   }
 
   pointerCancel(e: PointerEvent): void {
     this.pointers.delete(e.pointerId);
+    this.holding = false;
     const m = this.mode;
     if (m.kind === 'hold') sim.press(m.part, false);
     if (m.kind === 'hold' || m.kind === 'knob' || m.kind === 'flip') this.mode = { kind: 'idle' };
     this.abortDrag();
     if (this.mode.kind !== 'place' && this.mode.kind !== 'wire' && this.mode.kind !== 'paste')
-      this.mode = { kind: 'idle' };
+      this.mode = this.waiting ?? { kind: 'idle' };
+    this.waiting = null;
     this.setOverlay({ band: null });
   }
 
-  /** Double-click: settings for a part, edit a note, remove a bend, finish a wire. */
+  /** Double-click: settings for a part or a wire, edit a note, remove a bend, finish a wire. */
   doubleClick(e: MouseEvent): void {
     const p = this.local(e);
     const w = this.world(p);
@@ -500,9 +549,25 @@ export class BenchController {
       this.finishWire(m, this.grid(p));
       return;
     }
-    if (m.kind !== 'idle') return;
-    const pick = this.scene.pick(w.x, w.y, this.tolerance);
+    // (With a finger, `click` finds out by itself: not every phone says so.)
+    if (m.kind !== 'idle' || this.touch) return;
+    this.open(this.scene.pick(w.x, w.y, this.tolerance));
+  }
+
+  /**
+   * The browser is done with a click or a tap. Only now is it time to open what two taps open: any
+   * sooner, and the end of the second one would press a button in there.
+   */
+  clicked(): void {
+    const pick = this.opens;
+    this.opens = null;
+    if (pick) this.open(pick);
+  }
+
+  /** What two clicks do: the settings of a part or a wire, the text of a note, or a bend that goes. */
+  private open(pick: Pick): void {
     if (pick.kind === 'part' || pick.kind === 'board') this.hooks.inspect?.(pick.part);
+    else if (pick.kind === 'wire' || pick.kind === 'end') this.hooks.inspect?.(pick.wire);
     else if (pick.kind === 'note') this.hooks.editNote?.(pick.note);
     else if (pick.kind === 'bend') this.removeBend(pick.wire, pick.index);
   }
@@ -537,6 +602,13 @@ export class BenchController {
   // ---------------------------------------------------------------- pinch
 
   private startPinch(): void {
+    const m = this.mode;
+    this.holding = false;
+    if (this.pending) {
+      this.waiting = m;
+      if (m.kind !== 'wire') this.setOverlay({ ghost: null, rings: [], strips: [] });
+    } else if (m.kind === 'wire') this.cancel();
+    else if (m.kind === 'hold') sim.press(m.part, false);
     this.abortDrag();
     const [a, b] = [...this.pointers.values()];
     if (!a || !b) return;
@@ -616,12 +688,21 @@ export class BenchController {
       o.strips.join() === strips.join() &&
       o.rings.map((r) => r.at.join()).join() === rings.map((r) => r.at.join()).join();
     if (!same) {
+      const nl = doc.netlist;
+      const net = 'at' in pick ? nl?.pointNet.get(pick.at.join()) : undefined;
+      const metal = hoverWire ? nl?.wireNet.get(hoverWire) : net;
+      pointed.set('bench', hoverPart, nl && nameNet(nl, metal));
       this.setOverlay({ hoverPart, hoverWire, strips, rings });
       this.hideTip();
       const text = this.describe(pick);
       this.status = text;
-      if (text && pick.kind !== 'none')
-        this.tipTimer = setTimeout(() => (this.tip = { x: p.x, y: p.y, text }), 500);
+      // (An instrument at work has a display of its own, which this would only cover up.)
+      const busy = pick.kind === 'part' && sim.powered && SHOWS.has(this.partType(pick.part));
+      if (text && !busy)
+        this.tipTimer = setTimeout(
+          () => (this.tip = { x: p.x, y: p.y, text, pick }),
+          sim.powered ? 250 : 500,
+        );
     }
     this.cursor = this.space
       ? 'grab'
@@ -631,8 +712,8 @@ export class BenchController {
           ? 'pointer'
           : pick.kind === 'note' && pick.resize
             ? 'nwse-resize'
-            : pick.kind === 'part' && sim.powered && HANDS_ON.has(partType(this.scene, pick.part))
-              ? pick.kind === 'part' && partType(this.scene, pick.part) === 'pot'
+            : pick.kind === 'part' && sim.powered && this.workable(pick.part, w)
+              ? this.workable(pick.part, w) === 'turn'
                 ? 'ns-resize'
                 : 'pointer'
               : pick.kind === 'part' || pick.kind === 'board' || pick.kind === 'note'
@@ -640,10 +721,61 @@ export class BenchController {
                 : 'default';
   }
 
+  /** Whether a part can be worked by hand here while it runs: by clicking, or by turning. */
+  private workable(id: string, w: XY): 'click' | 'turn' | null {
+    const part = this.scene.byId.get(id)?.part;
+    const knob = knobAt(part, w);
+    if (knob) return ['time', 'volts1', 'volts2', 'vpp'].includes(knob) ? 'turn' : 'click';
+    if (!part || !HANDS_ON.has(part.type)) return null;
+    return part.type === 'pot' ? 'turn' : 'click';
+  }
+
+  private partType(id: string): string {
+    return this.scene.byId.get(id)?.part.type ?? '';
+  }
+
   private hideTip(): void {
     if (this.tipTimer) clearTimeout(this.tipTimer);
     this.tipTimer = null;
     this.tip = null;
+  }
+
+  /** Something else on the page was touched. What a tap has brought up here goes. */
+  elsewhere(): void {
+    this.hideTip();
+    this.lastClick.time = 0;
+    if (this.touch && this.mode.kind === 'idle') this.status = '';
+  }
+
+  /**
+   * A mouse has read about a thing before it clicks. A finger is told now: what to do with it and,
+   * while the power is on, what a meter would say.
+   */
+  private tapped(pick: Pick, p: XY): void {
+    this.status = this.advise(pick);
+    if (!sim.powered) return;
+    const s = pick.kind === 'part' ? this.scene.byId.get(pick.part) : undefined;
+    const text = s ? `${partTitle(s.part, s.label)}.` : 'wire' in pick ? this.wireTitle(pick.wire) : '';
+    if (text && !SHOWS.has(s?.part.type ?? '')) this.tip = { x: p.x, y: p.y, text, pick };
+  }
+
+  /** What a finger can do next with what it has tapped. */
+  private advise(pick: Pick): string {
+    if (pick.kind === 'note') return 'Tap twice to write on the note.';
+    if ('wire' in pick) return 'Tap twice to change the wire, drag it to bend it.';
+    const s = 'part' in pick ? this.scene.byId.get(pick.part) : undefined;
+    if (!s) return '';
+    if (pick.kind === 'board') return `Drag ${s.label} to move it, with everything on it.`;
+    if (damageOf(s.part.type, s.part.props)) return `Tap twice to see why ${s.label} is broken.`;
+    return `Tap twice to change ${partTitle(s.part, s.label)}.`;
+  }
+
+  private wireTitle(id: string): string {
+    const w = this.scene.wireById.get(id)?.wire;
+    if (!w) return '';
+    const from = describePoint(this.scene, w.a[0], w.a[1]);
+    const to = describePoint(this.scene, w.b[0], w.b[1]);
+    return `${wireColorName(w.color)} wire from ${from} to ${to}.`;
   }
 
   /** What the pointer is over, in a sentence. */
@@ -665,26 +797,25 @@ export class BenchController {
         const s = scene.byId.get(pick.part);
         const leg = s?.legs[pick.leg];
         return s && leg
-          ? `${s.label}, ${leg.label.toLowerCase()}: not in a hole. Drag from it to clip on a wire.`
+          ? `${s.label}, ${legName(leg.label)}: not in a hole. Drag from it to clip on a wire.`
           : '';
       }
       case 'end':
       case 'wire':
       case 'bend': {
-        const w = scene.wireById.get(pick.wire)?.wire;
-        if (!w) return '';
-        const from = describePoint(scene, w.a[0], w.a[1]);
-        const to = describePoint(scene, w.b[0], w.b[1]);
-        const what = `${wireColorName(w.color)} wire from ${from} to ${to}.`;
+        const what = this.wireTitle(pick.wire);
+        if (!what) return '';
         if (pick.kind === 'end') return `${what} Drag the end to plug it in somewhere else.`;
         if (pick.kind === 'bend') return `${what} Drag the bend, or double-click it to straighten.`;
-        return `${what} Drag it to add a bend.`;
+        return `${what} Drag it to add a bend, double-click it for its settings.`;
       }
       case 'part': {
         const s = scene.byId.get(pick.part);
         if (!s) return '';
-        if (sim.powered && !s.part.props.dead) {
-          const hint = HANDS_ON_HINT[s.part.type];
+        if (damageOf(s.part.type, s.part.props))
+          return `${partTitle(s.part, s.label)}. It is broken: double-click it to see why.`;
+        if (sim.powered) {
+          const hint = [HANDS_ON_HINT[s.part.type], BENCH_HINT[s.part.type]].filter(Boolean).join(' ');
           if (hint) return `${partTitle(s.part, s.label)}. ${hint}`;
         }
         return `${partTitle(s.part, s.label)}. Drag to move, R to turn, double-click for settings.`;
@@ -704,34 +835,52 @@ export class BenchController {
 
   private click(m: Extract<Mode, { kind: 'press' }>, p: XY): void {
     const pick = m.pick;
-    // A quick second click on the same spot is a double-click: the browser tells us separately.
+    // A quick second click on the same spot is a double-click: for a mouse, the browser tells us
+    // separately. (A finger doesn't hit the very same spot.)
     const now = performance.now();
     const twice =
-      now - this.lastClick.time < 350 && Math.hypot(p.x - this.lastClick.x, p.y - this.lastClick.y) < 6;
+      now - this.lastClick.time < 350 &&
+      Math.hypot(p.x - this.lastClick.x, p.y - this.lastClick.y) < (m.touch ? 24 : 6);
     this.lastClick = { time: now, x: p.x, y: p.y };
     switch (pick.kind) {
       case 'part':
       case 'board':
         this.selectItem('parts', pick.part, m.shift);
-        return;
+        break;
       case 'note':
         this.selectItem('notes', pick.note, m.shift);
-        return;
+        break;
       case 'wire':
       case 'bend':
       case 'end':
         this.selectItem('wires', pick.wire, m.shift);
-        return;
+        break;
       case 'hole':
       case 'leg':
-        if (twice) return;
+        if (twice && !m.touch) return;
+        if (pick.kind === 'hole' && this.tooSmall(m)) {
+          this.selectItem('parts', pick.hole.board, m.shift);
+          this.status = 'Spread two fingers to get at the holes.';
+          return;
+        }
         // Click-click wiring: the wire follows the pointer until you click where it goes.
         this.startWire(pick.at, true);
         return;
       case 'none':
         if (!m.shift) doc.clearSelection();
-        return;
+        break;
     }
+    if (!m.touch) return;
+    if (!twice) this.tapped(pick, p);
+    else {
+      this.opens = pick;
+      this.lastClick.time = 0;
+    }
+  }
+
+  /** A finger can't tell one hole from the next. */
+  private tooSmall(m: PressMode): boolean {
+    return m.touch && this.camera.zoom < FINGER_CELL;
   }
 
   private selectItem(kind: 'parts' | 'wires' | 'notes', id: string, shift: boolean): void {
@@ -741,6 +890,14 @@ export class BenchController {
 
   private beginDrag(m: Extract<Mode, { kind: 'press' }>, p: XY): void {
     const pick = m.pick;
+    // A finger that strokes over a breadboard wants to see what is next to it, and not to move it
+    // with everything on it. (It does that once the board is selected, by a tap.)
+    const board = pick.kind === 'board' ? pick.part : pick.kind === 'hole' ? pick.hole.board : null;
+    if (board && m.touch && (pick.kind === 'board' || this.tooSmall(m))) {
+      if (doc.selection.parts.has(board)) this.startMove([Math.round(m.world.x), Math.round(m.world.y)], p);
+      else this.mode = { kind: 'pan', last: m.screen };
+      return;
+    }
     switch (pick.kind) {
       case 'part':
       case 'board':
@@ -841,13 +998,20 @@ export class BenchController {
 
   private updateMove(m: Extract<Mode, { kind: 'move' }>, p: XY): void {
     const [gx, gy] = this.grid(p);
-    const dx = gx - m.start[0];
-    const dy = gy - m.start[1];
+    const [dx, dy] = this.settle(m.before, gx - m.start[0], gy - m.start[1]);
     if (dx === m.delta[0] && dy === m.delta[1] && m.after) return;
     m.delta = [dx, dy];
     m.after = transformItems(m.before, m.set, translate(dx, dy));
     doc.preview(m.after);
     this.showLanding(m.after.parts);
+  }
+
+  /** How far some items really go when they are moved so far: one part alone finds its holes. */
+  private settle(items: Items, dx: number, dy: number): Pt {
+    const [part] = items.parts;
+    if (!part || items.parts.length > 1 || items.notes.length) return [Math.round(dx), Math.round(dy)];
+    const [x, y] = this.scene.landing(part, part.x + dx, part.y + dy);
+    return [x - part.x, y - part.y];
   }
 
   /** Ring where moved legs land: green in a hole or on something, amber when loose. */
@@ -886,11 +1050,17 @@ export class BenchController {
   private startWire(at: Pt, sticky: boolean): void {
     this.mode = { kind: 'wire', pts: [at], cursor: at, sticky };
     this.wiring = true;
-    this.status = sticky
-      ? 'Drawing a wire: click a hole or a leg to finish, click the bench to add a bend, Esc to cancel.'
-      : 'Drop the wire on a hole or a leg.';
+    if (sticky) this.sayWiring();
+    else this.status = 'Drop the wire on a hole or a leg.';
     sfx.play('select');
     this.updateWire(this.mode);
+  }
+
+  private sayWiring(): void {
+    this.say(
+      'Drawing a wire: click a hole or a leg to finish, click the bench to add a bend, Esc to cancel.',
+      'Tap where it goes, or its start to give up.',
+    );
   }
 
   private wireColorFor(a: Pt, b: Pt): number {
@@ -908,11 +1078,19 @@ export class BenchController {
         const s = scene.byId.get(l.part);
         const leg = s?.legs[l.leg];
         if (!s || !leg) continue;
-        if (s.part.type === 'battery') return leg.name === '+' ? '+' : '-';
+        if (['battery', 'supply', 'solar', 'generator'].includes(s.part.type))
+          return leg.name === '+' ? '+' : '-';
         if (s.part.type === 'ground') return '-';
       }
       return null;
     };
+    // The leads of an instrument keep their own colours.
+    for (const [x, y] of [a, b])
+      for (const l of this.scene.legsAt.get(pointKey(x, y)) ?? []) {
+        const s = this.scene.byId.get(l.part);
+        const lead = LEADS[`${s?.part.type}.${s?.legs[l.leg]?.name}`];
+        if (lead !== undefined) return lead;
+      }
     const sa = sign(a);
     const sb = sign(b);
     if (sa === '+' || sb === '+') return SLOT.BRICK;
@@ -971,8 +1149,7 @@ export class BenchController {
     if (at[0] === start[0] && at[1] === start[1]) {
       // Let go where it started: keep drawing with clicks instead.
       m.sticky = true;
-      this.status =
-        'Drawing a wire: click a hole or a leg to finish, click the bench to add a bend, Esc to cancel.';
+      this.sayWiring();
       return;
     }
     this.finishWire(m, at);
@@ -1138,7 +1315,10 @@ export class BenchController {
     this.cancel();
     this.mode = { kind: 'place', type, props, rot: 0, at: null, dragging, moved: false };
     this.placing = true;
-    this.status = 'Click the bench to put it down (Shift to place several, R to turn). Esc cancels.';
+    this.say(
+      'Click the bench to put it down (Shift to place several, R to turn). Esc cancels.',
+      'Tap the bench to put it down, or hold it there to see how it fits.',
+    );
     this.cursor = 'copy';
   }
 
@@ -1156,22 +1336,23 @@ export class BenchController {
     this.pointerUp(e);
   }
 
-  private ghostPart(m: Extract<Mode, { kind: 'place' }>, p: XY): PartInstance {
-    const def = PART_DEFS[m.type];
-    // Hold a new part by the middle of its body.
-    const props = def ? resolveProps(def, m.props) : { ...m.props };
-    const probe: PartInstance = { id: 'ghost', type: m.type, x: 0, y: 0, rot: m.rot, props };
+  /** A new part, held by the middle of its body. */
+  private ghostPart(type: string, props: Props, rot: Rot, p: XY): PartInstance {
+    const def = PART_DEFS[type];
+    const probe: PartInstance = {
+      ...{ id: 'ghost', type, x: 0, y: 0, rot },
+      props: def ? resolveProps(def, props) : { ...props },
+    };
     const body = bodyOf(probe);
     const w = this.world(p);
-    probe.x = Math.round(w.x - (body.x + body.w / 2));
-    probe.y = Math.round(w.y - (body.y + body.h / 2));
+    [probe.x, probe.y] = this.scene.landing(probe, w.x - (body.x + body.w / 2), w.y - (body.y + body.h / 2));
     return probe;
   }
 
   private updateGhost(p: XY): void {
     const m = this.mode;
     if (m.kind !== 'place') return;
-    const ghost = this.ghostPart(m, p);
+    const ghost = this.ghostPart(m.type, m.props, m.rot, p);
     m.at = [ghost.x, ghost.y];
     this.overlay = { ...this.overlay, ghost: { parts: [ghost], wires: [] } };
     this.showLanding([ghost]);
@@ -1195,7 +1376,8 @@ export class BenchController {
       return;
     }
     this.endPlacing();
-    this.status = `${partTitle(part, part.label ?? part.id)}. Drag it to move it, R turns it.`;
+    const what = partTitle(part, part.label ?? part.id);
+    this.say(`${what}. Drag it to move it, R turns it.`, `${what}. Drag it to move it.`);
   }
 
   private endPlacing(): void {
@@ -1208,16 +1390,8 @@ export class BenchController {
   /** Place a part in the middle of the view (keyboard users, the drawer's Enter key). */
   placeAtCenter(type: string, props: Props = {}): string | null {
     this.cancel();
-    const c = this.camera.toWorld(this.width / 2, this.height / 2);
-    const probe: PartInstance = { id: 'probe', type, x: 0, y: 0, rot: 0, props };
-    const body = bodyOf(probe);
-    const part = newPart(
-      doc.circuit,
-      type,
-      Math.round(c.x - (body.x + body.w / 2)),
-      Math.round(c.y - (body.y + body.h / 2)),
-      props,
-    );
+    const { x, y } = this.ghostPart(type, props, 0, { x: this.width / 2, y: this.height / 2 });
+    const part = newPart(doc.circuit, type, x, y, props);
     doc.run(
       new AddItems(`Place ${PART_DEFS[type]?.name.toLowerCase() ?? 'part'}`, {
         parts: [part],
@@ -1254,7 +1428,7 @@ export class BenchController {
     this.cancel();
     this.mode = { kind: 'paste', items: clipboard, at: null };
     this.placing = true;
-    this.status = 'Click the bench to put the copies down. Esc cancels.';
+    this.say('Click the bench to put the copies down. Esc cancels.', 'Tap the bench to put the copies down.');
     if (this.lastPointer && this.inside(this.lastPointer)) this.updatePaste(this.lastPointer);
     else this.updatePaste({ x: this.width / 2, y: this.height / 2 });
   }
@@ -1265,8 +1439,7 @@ export class BenchController {
     const r = itemsBounds(m.items);
     if (!r) return;
     const w = this.world(p);
-    const dx = Math.round(w.x - (r.x + r.w / 2));
-    const dy = Math.round(w.y - (r.y + r.h / 2));
+    const [dx, dy] = this.settle(m.items, w.x - (r.x + r.w / 2), w.y - (r.y + r.h / 2));
     m.at = [dx, dy];
     const moved = pasteItems(doc.circuit, m.items, dx, dy);
     this.setOverlay({ ghost: { parts: moved.parts, wires: moved.wires } });
@@ -1298,6 +1471,33 @@ export class BenchController {
       notes: items.notes.map((n) => n.id),
     });
     sfx.play('place');
+  }
+
+  // ---------------------------------------------------------------- fixing things
+
+  /** Carry out a fix that was suggested: get a part out of the drawer, or change what is there. */
+  fix(action: FixAction): void {
+    if (action.kind === 'change') return this.change(action.label, action.changes);
+    this.beginPlace(action.type, action.props);
+    sfx.play('select');
+  }
+
+  /** Put new parts in the place of broken ones. */
+  replace(ids: string[]): void {
+    const one = ids.length === 1 ? (this.scene.labels.get(ids[0]!) ?? 'part') : `${ids.length} parts`;
+    this.change(
+      `Replace ${one}`,
+      ids.map((part) => ({ part })),
+    );
+  }
+
+  private change(label: string, changes: PartChange[]): void {
+    this.cancel();
+    const edit = changedParts(doc.circuit, changes);
+    if (!edit) return;
+    doc.run(new ChangeItems(label, edit.before, edit.after));
+    sfx.play('place');
+    this.status = `Done: ${label.charAt(0).toLowerCase()}${label.slice(1)}. Ctrl+Z takes it back.`;
   }
 
   // ---------------------------------------------------------------- selection edits
@@ -1478,6 +1678,8 @@ export class BenchController {
 
   /** Stop whatever is going on (placing, wiring, dragging) and put things back. */
   cancel(): void {
+    this.holding = false;
+    this.waiting = null;
     this.abortDrag();
     const m = this.mode;
     if (m.kind === 'place' || m.kind === 'paste') this.endPlacing();
@@ -1505,32 +1707,40 @@ export class BenchController {
     this.redraw();
   }
 
+  /** More or less room for the bench: its middle stays in the middle, and selected parts in view. */
+  resize(width: number, height: number): void {
+    const ids = [...doc.selection.parts];
+    const seen = this.inView(this.around(ids));
+    if (this.width && this.height) this.camera.panBy((width - this.width) / 2, (height - this.height) / 2);
+    this.width = width;
+    this.height = height;
+    if (seen && width && height) this.focusParts(ids, false);
+  }
+
   /** Bring some parts into view (and zoom in on them when `zoom` is set). */
   focusParts(ids: string[], zoom = true): void {
-    let r: Rect | null = null;
-    for (const id of ids) {
-      const s = this.scene.byId.get(id);
-      if (!s) continue;
-      r = r ? merge(r, s.body) : { ...s.body };
-    }
+    const r = this.around(ids);
     if (!r) return;
-    const view = this.camera.viewRect(this.width, this.height);
-    const visible =
-      r.x >= view.x && r.y >= view.y && r.x + r.w <= view.x + view.w && r.y + r.h <= view.y + view.h;
     if (zoom) this.camera.fit(r, this.width, this.height, 6, 40);
-    else if (!visible) this.camera.centerOn(r.x + r.w / 2, r.y + r.h / 2, this.width, this.height);
+    else if (!this.inView(r)) this.camera.centerOn(r.x + r.w / 2, r.y + r.h / 2, this.width, this.height);
     this.redraw();
+  }
+
+  /** The room some parts take on the bench. */
+  private around(ids: string[]): Rect | null {
+    return around(ids.flatMap((id) => this.scene.byId.get(id)?.body ?? []));
+  }
+
+  private inView(r: Rect | null): boolean {
+    const view = this.camera.viewRect(this.width, this.height);
+    return (
+      !!r && r.x >= view.x && r.y >= view.y && r.x + r.w <= view.x + view.w && r.y + r.h <= view.y + view.h
+    );
   }
 }
 
 function rectFrom(a: XY, b: XY): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
-}
-
-function merge(a: Rect, b: Rect): Rect {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
 function within(r: Rect, p: XY): boolean {

@@ -7,9 +7,11 @@
  * breadboard strip; and moving a breadboard carries everything plugged into it.
  */
 import {
+  applyChange,
   bodyOf,
   holesOf,
   legsOf,
+  mended,
   nextId,
   nextLabel,
   PART_DEFS,
@@ -17,6 +19,7 @@ import {
   resolveProps,
   type Circuit,
   type NoteInstance,
+  type PartChange,
   type PartInstance,
   type Props,
   type Pt,
@@ -181,6 +184,18 @@ export function pivotOf(c: Circuit, set: MoveSet, ids: Partial<ItemIds>): Pt | n
   return r ? [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)] : null;
 }
 
+/**
+ * What a suggested fix does to the parts it changes (broken ones are replaced on the way),
+ * or null when there is nothing left to do.
+ */
+export function changedParts(c: Circuit, changes: PartChange[]): { before: Items; after: Items } | null {
+  const todo = new Map(changes.map((ch) => [ch.part, ch]));
+  const parts = c.parts.filter((p) => todo.has(p.id));
+  const next = parts.map((p) => applyChange(p, todo.get(p.id)!));
+  if (JSON.stringify(parts) === JSON.stringify(next)) return null;
+  return { before: { parts, wires: [], notes: [] }, after: { parts: next, wires: [], notes: [] } };
+}
+
 // ------------------------------------------------------------------ new things
 
 /** A new part with fresh id and label, its first leg at (x, y). */
@@ -260,7 +275,7 @@ export function simplifyPath(a: Pt, path: Pt[], b: Pt): Pt[] {
 
 /**
  * Copies of some items, ready to add to the circuit: new ids, new labels, shifted by
- * (dx, dy). Wires keep their shape.
+ * (dx, dy). Wires keep their shape. A copy of a broken part is a new part, so it works.
  */
 export function pasteItems(c: Circuit, items: Items, dx: number, dy: number): Items {
   const taken = new Set([
@@ -276,7 +291,7 @@ export function pasteItems(c: Circuit, items: Items, dx: number, dy: number): It
   // Labels must not clash with each other either: number them against a growing circuit.
   const scratch: Circuit = { ...c, parts: [...c.parts] };
   const parts = items.parts.map((p) => {
-    const copy: PartInstance = { ...clonePart(p), id: fresh('p'), x: p.x + dx, y: p.y + dy };
+    const copy: PartInstance = { ...clonePart(mended(p)), id: fresh('p'), x: p.x + dx, y: p.y + dy };
     copy.label = nextLabel(scratch, p.type);
     scratch.parts.push(copy);
     return copy;

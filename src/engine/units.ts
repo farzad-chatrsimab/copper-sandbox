@@ -50,6 +50,12 @@ function sig(x: number, n: number): string {
   return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
 }
 
+/** A name in the middle of a sentence: "Red lead" → "red lead", but "NC contact" stays as it is. */
+export const midSentence = (name: string): string => name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+
+/** What a leg is called, without the explanation behind it: "Cathode (−, short leg)" → "cathode". */
+export const legName = (label: string): string => midSentence(label.split(' (')[0]!);
+
 const MULT: Record<string, number> = {
   f: 1e-15,
   p: 1e-12,

@@ -7,14 +7,17 @@
  *   #/sandbox?new=empty      an empty bench: a breadboard and a battery
  *   #/sandbox?new=first      the first circuit: battery, resistor and LED
  *   #/sandbox?scenario=id    load a starter scenario
+ *   #/sandbox?challenge=id   load a challenge
  *   #/sandbox?build=…        a shared circuit (lz-string compressed JSON)
  *   #/guide, #/guide/led     the Field Guide (optionally at an entry)
- *   #/scenarios              scenario gallery
- *   #/challenges[/id]        challenges
+ *   #/scenarios[/topic]      scenario gallery
+ *   #/challenges[/topic]     challenges
+ *   #/discoveries            what there is to discover, and what was discovered so far
  *   #/settings               settings
  */
 
-export type RouteName = 'menu' | 'sandbox' | 'guide' | 'scenarios' | 'challenges' | 'settings' | 'notfound';
+export type RouteName =
+  'menu' | 'sandbox' | 'guide' | 'scenarios' | 'challenges' | 'discoveries' | 'settings' | 'notfound';
 
 export interface Route {
   name: RouteName;
@@ -30,6 +33,7 @@ const NAMES: Record<string, RouteName> = {
   guide: 'guide',
   scenarios: 'scenarios',
   challenges: 'challenges',
+  discoveries: 'discoveries',
   settings: 'settings',
 };
 

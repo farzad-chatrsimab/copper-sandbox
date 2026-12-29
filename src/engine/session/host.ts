@@ -58,22 +58,50 @@ export class SyncHost implements SimHost {
   }
 }
 
-/** Runs the simulation in a module Web Worker. */
+/**
+ * Runs the simulation in a module Web Worker. If the worker's file can't be fetched (the
+ * connection is gone, or a new version of the app was just published), the page does it.
+ */
 export class WorkerHost implements SimHost {
-  readonly kind = 'worker';
-  private worker: Worker;
+  private readonly worker: Worker;
+  /** Everything it was sent, until it gives its first sign of life. */
+  private unheard: RunnerCommand[] | null = [];
+  private page: SyncHost | null = null;
 
   constructor(onEvent: (e: RunnerEvent) => void, onCrash: (message: string) => void) {
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'simulation' });
-    this.worker.onmessage = (e: MessageEvent<RunnerEvent>) => onEvent(e.data);
-    this.worker.onerror = (e) => onCrash(e.message || 'The simulation worker crashed.');
+    this.worker.onmessage = (e: MessageEvent<RunnerEvent>) => {
+      this.unheard = null;
+      onEvent(e.data);
+    };
+    this.worker.onerror = (e) => {
+      const commands = this.unheard;
+      this.unheard = null;
+      // (Code that fails says how. A file that never came has nothing to say.)
+      if (!commands || e.message) {
+        onCrash(e.message || 'the worker stopped');
+        return;
+      }
+      this.page = new SyncHost(onEvent);
+      for (const cmd of commands) this.page.send(cmd);
+    };
+  }
+
+  get kind(): 'worker' | 'sync' {
+    return this.page ? 'sync' : 'worker';
   }
 
   send(cmd: RunnerCommand): void {
+    if (this.page) {
+      this.page.send(cmd);
+      return;
+    }
+    this.unheard?.push(cmd);
     this.worker.postMessage(cmd);
   }
 
   close(): void {
+    this.page?.close();
     this.worker.terminate();
   }
 }

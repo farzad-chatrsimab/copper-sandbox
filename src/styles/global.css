@@ -22,9 +22,23 @@
   size-adjust: 62%;
 }
 
+/*
+ * In Pixelify Sans a 5 looks just like an S ("3SS Ω"). Numbers matter here, so running text
+ * takes its digits from VT323, scaled to the same height.
+ */
+@font-face {
+  font-family: 'Pixel Digits';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource/vt323/files/vt323-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0030-0039;
+  size-adjust: 122%;
+}
+
 :root {
   --font-head: 'Press Start 2P', ui-monospace, monospace;
-  --font-body: 'Pixelify Sans', 'Pixel Symbols', system-ui, sans-serif;
+  --font-body: 'Pixel Digits', 'Pixelify Sans', 'Pixel Symbols', system-ui, sans-serif;
   --font-mono: 'VT323', 'Pixel Symbols', ui-monospace, monospace;
   --px: 2px; /* one "art pixel" in UI chrome */
   --gap: 8px;

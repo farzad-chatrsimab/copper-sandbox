@@ -10,8 +10,18 @@
  */
 import { partLabels } from './circuit';
 import { holesOf, legsOf, layoutOf, type PlacedHole } from './geometry';
-import { PART_DEFS, resolveProps, type PartDef } from './parts/defs';
-import { pointKey, type Circuit, type Diagnostic, type PartInstance, type Props, type Pt } from './types';
+import { damageOf, damageText } from './parts/damage';
+import { BYPASSED, PART_DEFS, resolveProps, type Joined, type PartDef } from './parts/defs';
+import {
+  pointKey,
+  type Circuit,
+  type Diagnostic,
+  type FixAction,
+  type PartInstance,
+  type Props,
+  type Pt,
+} from './types';
+import { legName, midSentence } from './units';
 
 export interface NetEdge {
   /** Point indices within the net. */
@@ -285,7 +295,7 @@ export function compileNetlist(circuit: Circuit): Netlist {
     net.label = strip
       ? stripLabels.get(strip)!
       : leg
-        ? `${parts[leg.part]!.label} ${parts[leg.part]!.legs[leg.leg]!.label.toLowerCase()}`
+        ? `${parts[leg.part]!.label} ${legName(parts[leg.part]!.legs[leg.leg]!.label)}`
         : 'a loose wire';
   }
 
@@ -373,23 +383,153 @@ function signatureOf(parts: CompiledPart[]): string {
 
 // ------------------------------------------------------------------ static checks
 
+/**
+ * Two legs that are joined outside a part and leave it nothing to do. Joined legs are no mistake
+ * by themselves: a relay's coil and its contact may well share a rail, and a potentiometer with
+ * its wiper on one end is a variable resistor.
+ */
+function wronglyJoined(part: CompiledPart, wired: (leg: CompiledLeg) => boolean): Joined | null {
+  const net = (i: number) => part.legs[i]!.net;
+  const inside = (i: number, j: number) =>
+    part.def.bridges?.some((g) => g.includes(i) && g.includes(j)) ?? false;
+  for (const all of part.def.isolated ?? [part.legs.map((_, i) => i)]) {
+    // Everything there is on one side of it, or everything that is in use, is one piece of metal.
+    for (const legs of [all, all.filter((i) => wired(part.legs[i]!))]) {
+      const [i] = legs;
+      const j = legs.find((k) => k !== i && !inside(i!, k));
+      if (j === undefined || legs.some((k) => net(k) !== net(i!))) continue;
+      return { legs: [part.legs[i!]!.name, part.legs[j]!.name], ...BYPASSED };
+    }
+  }
+  const leg = (name: string) => part.legs.find((l) => l.name === name)?.net;
+  return part.def.keepApart?.find(({ legs: [a, b] }) => leg(a) === leg(b)) ?? null;
+}
+
+/** Sources that survive a short circuit, and what it does to them. */
+const SHORTED: Record<string, string> = {
+  supply: 'It limits its current, so nothing burns, but its voltage drops to nothing.',
+  solar: "A solar panel doesn't mind that, but it leaves no voltage for anything else.",
+  generator: 'The 50 Ω inside it hold the current back, so nothing burns, but no voltage is left.',
+};
+
+/** Where a multimeter sends out a small current of its own. */
+const TESTING: ReadonlySet<unknown> = new Set(['ohm', 'diode', 'beep']);
+
+/** The dial of a multimeter, its leads, and what they are connected to: they have to agree. */
+function meterChecks(nl: Netlist, meter: CompiledPart): Diagnostic[] {
+  const dial = String(meter.props.dial);
+  const name = meter.label;
+  const volts = (p: CompiledPart) =>
+    p.type === 'meter' && ['vdc', 'vac', 'off'].includes(String(p.props.dial));
+  /** The parts a lead touches (other instruments that only look on don't count). */
+  const touched = (lead: string): CompiledPart[] => {
+    const { net } = meter.legs.find((l) => l.name === lead)!;
+    const parts = nl.nets[net]!.legs.map((l) => nl.parts[l.part]!);
+    return [...new Set(parts)].filter(
+      (p) => p !== meter && p.type !== 'flag' && p.type !== 'scope' && !volts(p),
+    );
+  };
+  const turn = (to: string, label: string): FixAction => ({
+    kind: 'change',
+    label: `Turn ${name} to ${label}`,
+    changes: [{ part: meter.id, props: { dial: to } }],
+  });
+  const say = (code: string, d: Omit<Diagnostic, 'code' | 'severity' | 'parts'>): Diagnostic[] => [
+    { code, severity: 'warning', parts: [meter.id], ...d },
+  ];
+  if (dial === 'off') return [];
+  const [red, com, big] = [touched('v'), touched('com'), touched('a')] as const;
+  if (big.length && dial !== 'a')
+    return say('meter-jack', {
+      title: `${name}'s red lead is in the 10 A jack`,
+      detail:
+        'Inside, that jack goes straight to COM through a thick piece of wire, whatever the dial says. So the display shows nothing useful, and across a battery it is a short circuit.',
+      fix: 'Move the lead to the VΩmA jack, or turn the dial to 10 A.',
+      actions: [turn('a', '10 A')],
+    });
+  if (dial === 'a' && !big.length && red.length)
+    return say('meter-jack', {
+      title: `${name}'s red lead is in the wrong jack for 10 A`,
+      detail: 'With the dial on 10 A it only looks at what comes in at its 10 A jack, so it shows 0.',
+      fix: 'Move the lead to the 10 A jack. For less than 400 mA you can turn the dial to mA instead.',
+      actions: [turn('ma', 'mA')],
+    });
+  const tip = dial === 'a' ? big : red;
+  if (!tip.length || !com.length)
+    return say('floating-leg', {
+      title: `${name} has a lead that leads nowhere`,
+      detail: `Its ${tip.length ? 'black lead (COM)' : 'red lead'} doesn't connect to any other part. A multimeter always measures between two points, so it needs both leads.`,
+      fix: 'Draw a wire from that jack to the other point.',
+    });
+  const both = tip.filter((p) => com.includes(p));
+  if (dial === 'ma' || dial === 'a') {
+    if (!both.length) return [];
+    const source = both.find((p) => p.def.refLeg);
+    return say('meter-across', {
+      title: `${name} is set to measure current, but it sits across ${(source ?? both[0]!).label}`,
+      detail:
+        `To measure amps it lets everything through: inside it is hardly more than a piece of wire (${dial === 'a' ? '0.04' : '1.8'} Ω). ` +
+        (source
+          ? `Across ${source.label} that is a short circuit${dial === 'ma' ? ', and its fuse will blow' : ''}.`
+          : `So the current takes the way through it instead of through ${both[0]!.label}.`),
+      fix: 'To measure a current, open the circuit in one place and put the leads on both sides of the gap. To measure a voltage, turn the dial to volts.',
+      actions: [turn('vdc', 'volts')],
+    });
+  }
+  const alone = (a: CompiledPart[], b: CompiledPart[]) => a.length === 1 && !b.includes(a[0]!);
+  if (TESTING.has(dial) || (!alone(tip, com) && !alone(com, tip))) return [];
+  const starved = alone(tip, com) ? tip[0]! : com[0]!;
+  return say('meter-in-line', {
+    title: `${name} is in the way of the current`,
+    detail: `On volts there are 10 MΩ inside it, so next to nothing gets through, and ${starved.label} is as good as disconnected.`,
+    fix: 'Close the circuit without it, then put its leads on both sides of a part. Or leave it there and turn the dial to mA: then it measures the current.',
+    actions: [turn('ma', 'mA')],
+  });
+}
+
 function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic[] {
   const out: Diagnostic[] = [];
+  /** Parts that don't connect to any other part yet. */
+  const unplugged = new Set<CompiledPart>();
   const where = (net: number) => {
     const strip = nl.nets[net]!.strips[0];
     return strip ? stripLabels.get(strip)! : null;
   };
 
   for (const part of nl.parts) {
-    if (part.type === 'ground') continue;
-    const bridged = new Set<string>();
-    for (const g of part.def.bridges ?? []) for (const a of g) for (const b of g) bridged.add(`${a},${b}`);
+    if (part.type === 'ground' || !part.legs.length) continue;
+    const damage = damageOf(part.type, part.props);
+    if (damage) {
+      out.push({
+        code: 'broken-part',
+        severity: 'warning',
+        title:
+          part.type === 'fuse'
+            ? `${part.label} has blown`
+            : part.type === 'meter'
+              ? `The fuse in ${part.label} has blown`
+              : `${part.label} is broken`,
+        detail: damageText(part.type, damage),
+        fix: 'Replace it. If it breaks again, the circuit is asking too much of it.',
+        parts: [part.id],
+      });
+    }
 
-    // Legs that lead to no other part.
-    const dead = (net: number) => nl.nets[net]!.legs.every((l) => l.part === part.index);
+    // Legs that lead to no other part (a flag stuck on one doesn't count).
+    const dead = (net: number) =>
+      nl.nets[net]!.legs.every((l) => l.part === part.index || nl.parts[l.part]!.type === 'flag');
     const loose = part.legs.filter((l) => dead(l.net));
-    const looseRequired = loose.filter((l) => !l.optional);
-    if (loose.length === part.legs.length) {
+    const def = part.def.legs(part.props);
+    const isLoose = (name: string) => loose.some((l) => l.name === name);
+    const looseRequired = loose.filter((l) => {
+      const { optional, goesWith } = def[part.legs.indexOf(l)]!;
+      return goesWith ? !isLoose(goesWith) : !optional;
+    });
+    // (Touching the leads of an instrument together does no harm: a multimeter should read 0 Ω.)
+    const reads = part.type === 'meter' || part.type === 'scope';
+    const joined = reads ? null : wronglyJoined(part, (l) => !looseRequired.length && !loose.includes(l));
+    if (loose.length === part.legs.length) unplugged.add(part);
+    if (unplugged.has(part) && !joined) {
       const touching = part.legs.some((l) => nl.nets[l.net]!.points.length > 1 || l.hole);
       out.push({
         code: 'unplugged',
@@ -401,32 +541,43 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
         fix: 'Put other parts in the same columns as its legs, or run wires to them.',
         parts: [part.id],
       });
-    } else if (looseRequired.length) {
-      const names = looseRequired.map((l) => l.label.toLowerCase());
+    } else if (part.type === 'meter') {
+      out.push(...meterChecks(nl, part));
+    } else if (looseRequired.length && !unplugged.has(part)) {
+      const names = looseRequired.map((l) => midSentence(l.label));
+      const lost = `${part.label}'s ${names.join(' and ')} ${names.length > 1 ? "don't" : "doesn't"} connect to any other part`;
       out.push({
         code: 'floating-leg',
         severity: 'warning',
-        title: `${part.label} has a leg that leads nowhere`,
-        detail: `${part.label}'s ${names.join(' and ')} ${names.length > 1 ? "don't" : "doesn't"} connect to any other part, so no current can flow through ${names.length > 1 ? 'them' : 'it'}.`,
-        fix: 'Put it in a column that another part (or a wire) also uses.',
+        title: `${part.label} has a ${reads ? 'lead' : 'leg'} that leads nowhere`,
+        detail: reads
+          ? `${lost}. A voltage is always the difference between two points, so it needs both.`
+          : `${lost}, so no current can flow through ${names.length > 1 ? 'them' : 'it'}.`,
+        fix: reads
+          ? 'Clip channel 1 to the point you want to look at, and the ground clip to 0 V (usually the − rail).'
+          : 'Put it in a column that another part (or a wire) also uses.',
         parts: [part.id],
       });
     }
 
-    // Two legs of one part in the same net.
-    const pairs: [number, number][] = [];
-    for (let i = 0; i < part.legs.length; i++) {
-      for (let j = i + 1; j < part.legs.length; j++) {
-        if (part.legs[i]!.net === part.legs[j]!.net && !bridged.has(`${i},${j}`)) pairs.push([i, j]);
-      }
-    }
-    if (!pairs.length) continue;
-    const [i, j] = pairs[0]!;
-    const a = part.legs[i]!;
-    const b = part.legs[j]!;
+    if (!joined) continue;
+    const [a, b] = joined.legs.map((name) => part.legs.find((l) => l.name === name)!) as [
+      CompiledLeg,
+      CompiledLeg,
+    ];
     const place = where(a.net);
     const via = place ? `the metal strip under ${place}` : 'a wire';
-    if (part.type === 'battery') {
+    const shrug = SHORTED[part.type];
+    if (shrug) {
+      out.push({
+        code: 'source-short',
+        severity: 'warning',
+        title: `${part.label} is short-circuited`,
+        detail: `${part.label}'s ${part.type === 'generator' ? 'output and ground' : '+ and −'} are joined directly by ${via}. ${shrug}`,
+        fix: 'Move one of the wires so + and − only meet through the parts of your circuit.',
+        parts: [part.id],
+      });
+    } else if (part.type === 'battery') {
       out.push({
         code: 'battery-short',
         severity: 'error',
@@ -439,10 +590,11 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
       out.push({
         code: 'shorted-part',
         severity: 'warning',
-        title: `${part.label} is bypassed`,
-        detail: `${part.label}'s ${a.label.toLowerCase()} and ${b.label.toLowerCase()} are both connected to ${via}, so current takes the metal instead and ${part.label} does nothing.`,
-        fix:
-          place && part.legs.length === 2
+        title: `${part.label} ${joined.title}`,
+        detail: `${part.label}'s ${midSentence(a.label)} and ${midSentence(b.label)} are both connected to ${via}, so ${joined.so}.`,
+        fix: !place
+          ? 'Take away the wire that joins them.'
+          : part.legs.length === 2
             ? 'Turn it so its legs sit in two different columns (across them, not along one).'
             : 'Move one leg to a different column.',
         parts: [part.id],
@@ -452,7 +604,7 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
 
   // MOSFET gates that nothing drives.
   for (const part of nl.parts) {
-    if (part.type !== 'nmos' && part.type !== 'pmos') continue;
+    if ((part.type !== 'nmos' && part.type !== 'pmos') || unplugged.has(part)) continue;
     const gate = part.legs.find((l) => l.name === 'G');
     if (!gate) continue;
     const others = nl.nets[gate.net]!.legs.filter(
@@ -475,7 +627,8 @@ function staticChecks(nl: Netlist, stripLabels: Map<string, string>): Diagnostic
     }
   }
 
-  const hasSource = nl.parts.some((p) => p.def.refLeg);
+  // (A multimeter has a battery of its own to measure resistance with.)
+  const hasSource = nl.parts.some((p) => p.def.refLeg || (p.type === 'meter' && TESTING.has(p.props.dial)));
   if (nl.parts.some((p) => p.legs.length > 1) && !hasSource) {
     out.push({
       code: 'no-power',

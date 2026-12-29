@@ -42,6 +42,9 @@ export const SIGNAL = {
   danger: SLOT.BRICK,
   /** Copper itself: wires, legs, pads. */
   copper: SLOT.COPPER,
+  /** The two channels of an oscilloscope. */
+  ch1: SLOT.AMBER,
+  ch2: SLOT.VIOLET,
 } as const satisfies Record<string, ColorIndex>;
 
 /**

@@ -145,6 +145,115 @@ describe('transient analysis', () => {
     expect(sim.legCurrent(ids[0]!, 'a')).toBeGreaterThan(10 * free);
   });
 
+  it('lets the current of a capacitor straight across a battery die away', () => {
+    // The jump at power-on must not echo back and forth in the trapezoidal rule.
+    for (const rint of [0, 0.2, 1.7]) {
+      const { b, ids } = series({ kind: '9v', rint }, [['capacitor', { farads: 1e-7 }, 'a', 'b']]);
+      const sim = simulate(b);
+      sim.run(0.01);
+      expect(sim.legVoltage(ids[0]!, 'a') - sim.legVoltage(ids[0]!, 'b')).toBeCloseTo(9, 9);
+      expect(Math.abs(sim.legCurrent(ids[0]!, 'a'))).toBeLessThan(1e-9);
+    }
+  });
+
+  it('lets the voltage of a small coil behind a big resistor die away', () => {
+    const henries = 1e-5;
+    const { b, ids } = series(ideal(), [
+      ['resistor', { ohms: 10_000 }, 'a', 'b'],
+      ['inductor', { henries }, 'a', 'b'],
+    ]);
+    const sim = simulate(b);
+    sim.run(0.01);
+    // L/R is a billionth of a second. What stays is 0.9 mA through the winding.
+    const volts = sim.legVoltage(ids[1]!, 'a') - sim.legVoltage(ids[1]!, 'b');
+    expect(volts).toBeCloseTo(0.9e-3 * inductorDcr(henries), 7);
+  });
+
+  it('fills an electrolytic no quicker than its own resistance allows', () => {
+    // 100 µF and 0.7 Ω: 12.9 A at first, and 70 µs later 1/e of that.
+    const { b, ids } = series(ideal(), [['electrolytic', { farads: 1e-4, volts: 16 }, '+', '-']]);
+    const sim = simulate(b);
+    sim.step();
+    expect(sim.legCurrent(ids[0]!, '+')).toBeCloseTo(9 / 0.7, 1);
+    sim.run(70e-6 - sim.t);
+    expect(sim.legCurrent(ids[0]!, '+')).toBeCloseTo((9 / 0.7) * Math.exp(-sim.t / 70e-6), 1);
+  });
+
+  /** Let a second go by, in no more than a few hundred steps. (Stuck, it would take for ever.) */
+  const second = (sim: Simulator) => {
+    const end = sim.t + 1;
+    for (let i = 0; i < 400 && sim.t < end; i++) sim.step();
+    expect(sim.t).toBeGreaterThanOrEqual(end);
+  };
+
+  describe('with something that is not connected yet', () => {
+    const easy = (b: CircuitBuilder) => {
+      const sim = simulate(b);
+      second(sim);
+      expect(sim.stats.struggles).toBe(0);
+      return sim;
+    };
+
+    it('settles a MOSFET without a drain', () => {
+      const b = new CircuitBuilder();
+      const bat = b.part('battery', 0, 0, { kind: 'coin' });
+      const r = b.part('resistor', 20, 0, { ohms: 1280 });
+      const q = b.part('nmos', 40, 0, { model: '2N7000' });
+      b.connect(bat, '+', q, 'G').connect(q, 'S', r, 'a').connect(r, 'b', bat, '-');
+      // No current, so its source stays at 0 V.
+      expect(easy(b).legVoltage(q, 'S')).toBeCloseTo(0, 6);
+    });
+
+    it('settles an electrolytic that hangs by one leg', () => {
+      const b = new CircuitBuilder();
+      const bat = b.part('battery', 0, 0, { kind: '9v' });
+      const led = b.part('led', 20, 0, { color: 'green' });
+      const pot = b.part('pot', 40, 0, { ohms: 1e6, turn: 0.777 });
+      const c = b.part('electrolytic', 60, 0, { farads: 1e-4, volts: 16 });
+      b.connect(bat, '+', led, 'a').connect(led, 'k', pot, 'a').connect(led, 'k', pot, 'b');
+      b.connect(pot, 'w', c, '+');
+      const sim = easy(b);
+      expect(sim.legVoltage(c, '+') - sim.legVoltage(c, '-')).toBeCloseTo(0, 6);
+    });
+
+    it('settles the base of a transistor next to a heavy current', () => {
+      const b = new CircuitBuilder();
+      const bat = b.part('battery', 0, 0, { kind: 'aa4' });
+      const q = b.part('npn', 20, 0, { model: '2N2222' });
+      const d = b.part('diode', 40, 0, { model: '1N4001' });
+      const r = b.part('resistor', 60, 0, { ohms: 220 });
+      b.connect(bat, '+', q, 'E').connect(q, 'C', bat, '-');
+      b.connect(bat, '+', d, 'a').connect(d, 'k', bat, '-').connect(bat, '+', r, 'a');
+      easy(b);
+    });
+  });
+
+  it('moves on when the solver cannot find an answer', () => {
+    const { b, ids } = series(ideal(), [
+      ['resistor', { ohms: 1000 }, 'a', 'b'],
+      ['led', { color: 'red' }, 'a', 'k'],
+    ]);
+    const sim = simulate(b);
+    sim.run(0.01);
+    const amps = sim.legCurrent(ids[1]!, 'a');
+    // An LED that is never happy with any answer.
+    const led = sim.device(ids[1]!)!;
+    const stamp = led.stamp.bind(led);
+    led.stamp = (s) => {
+      stamp(s);
+      s.limited = true;
+    };
+    second(sim);
+    expect(sim.stats.struggles).toBeGreaterThan(0);
+    expect(sim.solverDiagnostics.map((d) => d.code)).toEqual(['solver-struggling']);
+    expect(sim.legCurrent(ids[1]!, 'a')).toBeCloseTo(amps, 6);
+    // Once there is an answer again, it finds it.
+    led.stamp = stamp;
+    const { struggles } = sim.stats;
+    sim.run(0.1);
+    expect(sim.stats.struggles).toBe(struggles);
+  });
+
   it('gives a cold bulb an inrush of current', () => {
     const { b, ids } = series(ideal('aa4'), [['bulb', { kind: '6v' }, 'a', 'b']]);
     const sim = simulate(b);
@@ -179,11 +288,30 @@ describe('transient analysis', () => {
 
     const fine = series({ kind: '9v' }, [
       ['fuse', { amps: 0.5 }, 'a', 'b'],
-      ['resistor', { ohms: 22 }, 'a', 'b'],
+      // 380 mA makes 3.2 W here: more than the drawer's biggest resistor likes, but not for 3 s.
+      ['resistor', { ohms: 22, watts: 2 }, 'a', 'b'],
     ]);
     const ok = simulate(fine.b);
     ok.run(3);
     expect(ok.takeEvents()).toEqual([]);
+  });
+
+  it.each(['5v', '9v', '12v'])('pulls in a %s relay straight across a battery', (volts) => {
+    // Coils of 0.1 to 0.5 H: during the first tiny steps their share of the matrix is some
+    // 10¹⁸ times the leak across the open contacts, which must not count as "no answer".
+    const v = parseFloat(volts);
+    const b = new CircuitBuilder();
+    const cells = Array.from({ length: Math.ceil(v / 6) }, (_, i) =>
+      b.part('battery', i * 10, 0, ideal('aa4')),
+    );
+    cells.slice(1).forEach((c, i) => b.connect(cells[i]!, '+', c, '-'));
+    const k = b.part('relay', 60, 0, { volts });
+    b.connect(cells.at(-1)!, '+', k, 'c1').connect(k, 'c2', cells[0]!, '-');
+    const sim = simulate(b);
+    sim.run(0.05);
+    expect(sim.stats.struggles).toBe(0);
+    expect(sim.stats.steps).toBeLessThan(500);
+    expect(sim.readouts(k).energized).toBe(1);
   });
 
   it('pulls in a relay and clicks', () => {
@@ -268,4 +396,61 @@ describe('transient analysis', () => {
     expect(f.i[sim.netlist.parts[2]!.legBase]).toBeCloseTo(i, 4);
     expect(f.p[2]).toBeCloseTo(i * 1.9, 2);
   });
+
+  it('reports how low and how high every voltage got since the last frame', () => {
+    const { b, ids } = series(ideal(), [
+      ['resistor', { ohms: 1000 }, 'a', 'b'],
+      ['capacitor', { farads: 1e-6 }, 'a', 'b'],
+    ]);
+    const sim = simulate(b);
+    const net = sim.netlist.parts.find((q) => q.id === ids[1])!.legs[0]!.net;
+    // From empty, for about one time constant (1 ms): from 0 V to 63 % of 9 V.
+    const charged = () => 9 * (1 - Math.exp(-sim.t / 1e-3));
+    sim.run(1e-3);
+    const first = sim.frame();
+    expect(first.vLow[net]).toBeLessThan(0.05);
+    expect(first.vHigh[net]).toBeCloseTo(charged(), 1);
+    // The next millisecond starts where that one stopped.
+    sim.run(1e-3);
+    const next = sim.frame();
+    expect(next.vLow[net]).toBeGreaterThan(first.vHigh[net]!);
+    expect(next.vHigh[net]).toBeCloseTo(charged(), 1);
+    // Nothing happened since: just what it is now.
+    const still = sim.frame();
+    expect(still.vLow[net]).toBe(still.v[net]);
+    expect(still.vHigh[net]).toBe(still.v[net]);
+  });
+
+  // Its last voltage may lie so far up the new curve that no current would be big enough.
+  it.each([
+    ['zener', 'volts', [2.7, 3.3, 5.1, 9.1, 12, 15], 'k', 'a', 470],
+    ['led', 'color', ['red', 'yellow', 'green', 'blue', 'white'], 'a', 'k', 330],
+    ['diode', 'model', ['1N4148', '1N4001', '1N5819'], 'a', 'k', 10],
+  ] as [string, string, (string | number)[], string, string, number][])(
+    'swaps the %s for any other while current flows',
+    (type, prop, kinds, from, to, ohms) => {
+      for (const was of kinds) {
+        for (const is of kinds) {
+          const chain = (kind: string | number) =>
+            series({ kind: 'custom', volts: 20, rint: 0 }, [
+              ['resistor', { ohms, watts: 2 }, 'a', 'b'],
+              [type, { [prop]: kind }, from, to],
+            ]);
+          const { b, ids } = chain(was);
+          const sim = simulate(b);
+          sim.run(0.01);
+          expect(sim.setProps(ids[1]!, { [prop]: is })).toBe(true);
+          sim.run(0.01);
+          const fresh = chain(is);
+          const right = simulate(fresh.b);
+          right.run(0.01);
+          expect(sim.solverDiagnostics, `${was} → ${is}`).toEqual([]);
+          expect(sim.legVoltage(ids[1]!, from), `${was} → ${is}`).toBeCloseTo(
+            right.legVoltage(fresh.ids[1]!, from),
+            3,
+          );
+        }
+      }
+    },
+  );
 });

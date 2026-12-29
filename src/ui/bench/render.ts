@@ -7,7 +7,7 @@
  * frame is needed.
  */
 import { drawText, textWidth } from '../../assets/font3x5';
-import type { PartInstance, Pt, Rect, WireInstance } from '../../engine';
+import type { NoteInstance, PartInstance, Pt, Rect, WireInstance } from '../../engine';
 import { SLOT } from '../../styles/palette';
 import { color } from '../../styles/tokens';
 import type { Selection } from '../state/selection';
@@ -22,8 +22,10 @@ import {
   type LiveStyle,
   type Segment,
 } from './live';
-import type { Scene } from './scene';
-import { AP, blockColor, lighter, partSprite, type Sprite } from './sprites';
+import type { PartShape, Scene } from './scene';
+import { drawSmoke, type Smoke } from './smoke';
+import { AP, drawSprite, lighter } from './painter';
+import { blockColor, partSprite } from './sprites';
 
 const { VOID, INK, SLATE, STEEL, FOG, BONE, MAT, GRID, LIME, AMBER, COPPER, BRICK } = SLOT;
 
@@ -62,6 +64,8 @@ export interface RenderInput {
   dpr: number;
   selection: Selection;
   overlay: Overlay;
+  /** What the pointer is on in another view: light it up here as well. */
+  lit: { part: string | null; strips: string[]; wires: ReadonlySet<string> } | null;
   /** Problems by part id. */
   badges: ReadonlyMap<string, 'error' | 'warning'>;
   labels: boolean;
@@ -74,6 +78,7 @@ export interface LiveDraw {
   frame: LiveFrame;
   segments: Segment[];
   flow: Flow;
+  smoke: Smoke;
   style: LiveStyle;
 }
 
@@ -104,7 +109,8 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
 
   const live = input.live;
   if (live?.style.volts && !blocks) drawStripVoltages(ctx, cam, live.frame);
-  for (const id of overlay.strips) drawStrip(ctx, cam, scene, id);
+  const { lit } = input;
+  for (const id of [...overlay.strips, ...(lit?.strips ?? [])]) drawStrip(ctx, cam, scene, id);
 
   const angle = (part: PartInstance) => live?.frame.frame.readouts[part.id]?.angle ?? 0;
   for (const s of scene.items) {
@@ -114,6 +120,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
     else drawPart(ctx, cam, s.part, angle(s.part));
     if (selected) outline(ctx, cam, s.body, AMBER, 2);
     else if (overlay.hoverPart === s.part.id) outline(ctx, cam, s.body, FOG, 1);
+    else if (lit?.part === s.part.id) outline(ctx, cam, s.body, LIME, 3);
     if (!blocks && (selected || overlay.hoverPart === s.part.id)) {
       for (const l of s.legs) {
         const touching = scene.occupied(l.x, l.y) && touches(scene, s.part.id, l.x, l.y);
@@ -130,13 +137,14 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
       cam,
       w.pts,
       w.wire.color,
-      sel ? 'selected' : overlay.hoverWire === w.wire.id ? 'hover' : null,
+      sel ? 'selected' : overlay.hoverWire === w.wire.id || lit?.wires.has(w.wire.id) ? 'hover' : null,
     );
   }
 
   if (live) {
     if (live.style.dots) drawDots(ctx, cam, live.segments, live.flow, live.style.electrons);
     drawLiveParts(ctx, cam, scene, live.frame, live.style);
+    drawSmoke(ctx, cam, scene, live.smoke);
   }
 
   if (!blocks) {
@@ -144,7 +152,7 @@ export function render(ctx: CanvasRenderingContext2D, input: RenderInput): void 
       if (!visible(s.body)) continue;
       const badge = input.badges.get(s.part.id);
       if (badge) drawBadge(ctx, cam, s.body, badge);
-      if (input.labels && cam.zoom >= LOD_DETAIL) drawLabel(ctx, cam, s.body, s.label);
+      if (input.labels && (s.named || cam.zoom >= LOD_DETAIL)) drawLabel(ctx, cam, s);
     }
   }
 
@@ -217,24 +225,6 @@ function drawMat(ctx: CanvasRenderingContext2D, cam: Camera, width: number, heig
 
 // ------------------------------------------------------------------ parts
 
-export function drawSprite(
-  ctx: CanvasRenderingContext2D,
-  cam: Camera,
-  sprite: Sprite,
-  x: number,
-  y: number,
-  rot: number,
-): void {
-  const k = cam.zoom / AP;
-  const s = cam.toScreen(x, y);
-  ctx.save();
-  ctx.translate(Math.round(s.x), Math.round(s.y));
-  if (rot) ctx.rotate((rot * Math.PI) / 2);
-  ctx.imageSmoothingEnabled = k < 1;
-  ctx.drawImage(sprite.canvas, -sprite.ox * k, -sprite.oy * k, sprite.w * k, sprite.h * k);
-  ctx.restore();
-}
-
 function drawPart(ctx: CanvasRenderingContext2D, cam: Camera, part: PartInstance, angle = 0): void {
   const sprite = partSprite(part);
   if (sprite) drawSprite(ctx, cam, sprite, part.x, part.y, part.rot);
@@ -303,7 +293,13 @@ function ring(ctx: CanvasRenderingContext2D, cam: Camera, at: Pt, tone: Tone): v
   ctx.stroke();
 }
 
-function drawBadge(ctx: CanvasRenderingContext2D, cam: Camera, body: Rect, kind: 'error' | 'warning'): void {
+/** Something is wrong with this part: an exclamation mark at its corner. */
+export function drawBadge(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  body: Rect,
+  kind: 'error' | 'warning',
+): void {
   const a = cam.toScreen(body.x + body.w, body.y);
   const size = 14;
   const x = Math.round(a.x - size / 2);
@@ -315,17 +311,18 @@ function drawBadge(ctx: CanvasRenderingContext2D, cam: Camera, body: Rect, kind:
   drawText(ctx, '!', x + 6, y + 2, color(VOID), 2);
 }
 
-function drawLabel(ctx: CanvasRenderingContext2D, cam: Camera, body: Rect, label: string): void {
+/** Labels stay in the background, except for names that somebody chose: those are for reading. */
+function drawLabel(ctx: CanvasRenderingContext2D, cam: Camera, { body, label, named }: PartShape): void {
   const scale = cam.zoom >= 40 ? 3 : 2;
   const w = textWidth(label) * scale;
   const a = cam.toScreen(body.x + body.w / 2, body.y);
   const x = Math.round(a.x - w / 2);
   const y = Math.round(a.y - 6 * scale - 3);
   ctx.fillStyle = color(VOID);
-  ctx.globalAlpha = 0.6;
+  ctx.globalAlpha = named ? 1 : 0.6;
   ctx.fillRect(x - 2, y - 2, w + 4, 5 * scale + 4);
   ctx.globalAlpha = 1;
-  drawText(ctx, label, x, y, color(FOG), scale);
+  drawText(ctx, label, x, y, color(named ? BONE : FOG), scale);
 }
 
 // ------------------------------------------------------------------ breadboard strips
@@ -433,12 +430,27 @@ export function drawWire(
 
 // ------------------------------------------------------------------ notes
 
-function drawNote(
-  ctx: CanvasRenderingContext2D,
-  cam: Camera,
-  n: { x: number; y: number; w: number; h: number; text: string; color: number },
-  selected: boolean,
-): void {
+type NoteBox = Pick<NoteInstance, 'x' | 'y' | 'w' | 'h' | 'text' | 'color'>;
+
+/** Room between a note's text and its edge (screen pixels). */
+const NOTE_PAD = 6;
+
+/** How big a note's text is meant to be at this zoom. */
+export const noteScale = (zoom: number): number => (zoom >= 32 ? 3 : zoom >= 12 ? 2 : 1);
+
+/** The lines of a note, and how big they are: smaller than usual before anything is cut off. */
+export function layNote(
+  n: Pick<NoteBox, 'w' | 'h' | 'text'>,
+  zoom: number,
+): { scale: number; lines: string[] } {
+  for (let scale = noteScale(zoom); ; scale--) {
+    const lines = wrap(n.text || 'Double-click to write a note', (n.w * zoom - 2 * NOTE_PAD) / scale);
+    const bottom = NOTE_PAD + 2 + (lines.length * 7 - 2) * scale;
+    if (scale === 1 || bottom <= n.h * zoom - NOTE_PAD) return { scale, lines };
+  }
+}
+
+function drawNote(ctx: CanvasRenderingContext2D, cam: Camera, n: NoteBox, selected: boolean): void {
   const a = cam.toScreen(n.x, n.y);
   const w = n.w * cam.zoom;
   const h = n.h * cam.zoom;
@@ -449,14 +461,11 @@ function drawNote(
   ctx.fillStyle = color(lighter(n.color));
   ctx.fillRect(a.x, a.y, w, Math.max(2, cam.zoom * 0.25));
   // The text, wrapped to the note's width in the pixel font.
-  const scale = cam.zoom >= 32 ? 3 : cam.zoom >= 12 ? 2 : 1;
-  const pad = 6;
-  const maxW = w - pad * 2;
-  const lines = wrap(n.text || 'Double-click to write a note', maxW / scale);
-  let y = a.y + pad + 2;
+  const { scale, lines } = layNote(n, cam.zoom);
+  let y = a.y + NOTE_PAD + 2;
   for (const line of lines) {
-    if (y + 5 * scale > a.y + h - pad) break;
-    drawText(ctx, line, Math.round(a.x + pad), Math.round(y), color(n.text ? VOID : SLATE), scale);
+    if (y + 5 * scale > a.y + h - NOTE_PAD) break;
+    drawText(ctx, line, Math.round(a.x + NOTE_PAD), Math.round(y), color(n.text ? VOID : SLATE), scale);
     y += 7 * scale;
   }
   // The resize grip.

@@ -7,7 +7,7 @@
  */
 import { compileNetlist, emptyCircuit, type Circuit, type Diagnostic, type Netlist } from '../../engine';
 import { Scene } from '../bench/scene';
-import { History, putItems, type Command, type ItemIds, type Items } from './commands';
+import { History, placeItems, type Command, type ItemIds, type Items } from './commands';
 import { NO_SELECTION, selectionOf, selectionSize, type Selection } from './selection';
 
 class CircuitDoc {
@@ -28,8 +28,11 @@ class CircuitDoc {
   loads = $state(0);
   /** The "My circuits" entry this circuit was opened from or last saved to. */
   savedId = $state<string | null>(null);
-  /** Edited since it was last saved to (or opened from) My circuits. */
-  dirtySinceSave = $state(false);
+  /**
+   * Somebody worked on it since it was opened or last saved to My circuits, so it is worth
+   * keeping. (Flipping a switch or burning an LED doesn't count.)
+   */
+  edited = $state(false);
 
   private history = new History();
   private cachedScene: Scene | null = null;
@@ -49,21 +52,23 @@ class CircuitDoc {
   /** Apply an edit (undoable). */
   run(cmd: Command): void {
     this.history.run(this.circuit, cmd);
+    this.edited = true;
     this.changed();
   }
 
   /** Record an edit that is already in the circuit (a drag that was previewed live). */
   record(cmd: Command): void {
     this.history.record(cmd);
+    this.edited = true;
     this.changed();
   }
 
   /**
-   * Show items in a new state while a drag is still going on: not saved, not an undo step
-   * (the drag records one when it ends, or puts the old state back if it is cancelled).
+   * Show items in another place while a drag is still going on: not saved, not an undo step
+   * (the drag records one when it ends, or puts them back if it is cancelled).
    */
   preview(items: Items): void {
-    putItems(this.circuit, items);
+    placeItems(this.circuit, items);
     this.version++;
   }
 
@@ -76,6 +81,7 @@ class CircuitDoc {
     const cmd = this.history.undo(this.circuit);
     if (!cmd) return null;
     this.pruneSelection();
+    this.edited = true;
     this.changed();
     return cmd.label;
   }
@@ -84,12 +90,13 @@ class CircuitDoc {
     const cmd = this.history.redo(this.circuit);
     if (!cmd) return null;
     this.pruneSelection();
+    this.edited = true;
     this.changed();
     return cmd.label;
   }
 
   /** Replace the whole circuit (new, open, import, share link). Clears the undo history. */
-  load(circuit: Circuit, savedId: string | null = null): void {
+  load(circuit: Circuit, savedId: string | null = null, edited = false): void {
     this.circuit = circuit;
     this.savedId = savedId;
     this.history.clear();
@@ -97,7 +104,7 @@ class CircuitDoc {
     this.changed();
     // Autosave it, so a reload brings back this circuit (not the one before it).
     this.dirty = true;
-    this.dirtySinceSave = false;
+    this.edited = edited;
     this.loads++;
     this.validateNow();
   }
@@ -127,7 +134,6 @@ class CircuitDoc {
   touchLive(): void {
     this.version++;
     this.dirty = true;
-    this.dirtySinceSave = true;
     this.scheduleValidate();
   }
 
@@ -137,7 +143,6 @@ class CircuitDoc {
     this.undoLabel = this.history.undoLabel;
     this.redoLabel = this.history.redoLabel;
     this.dirty = true;
-    this.dirtySinceSave = true;
     this.scheduleValidate();
   }
 

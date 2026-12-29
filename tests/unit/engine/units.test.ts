@@ -5,6 +5,8 @@ import {
   E12,
   eValues,
   formatSI,
+  legName,
+  midSentence,
   nearestE,
   parseSI,
   resistorBands,
@@ -96,5 +98,18 @@ describe('resistor colour code', () => {
     for (const v of [1, 4.7, 47, 220, 330, 1000, 4700, 10000, 2.2e6]) {
       expect(bandsValue(resistorBands(v))).toBeCloseTo(v, 6);
     }
+  });
+});
+
+describe('names in the middle of a sentence', () => {
+  it('lose their capital, unless it stands for something', () => {
+    expect(midSentence('Red lead (VΩmA)')).toBe('red lead (VΩmA)');
+    expect(midSentence('10 A jack')).toBe('10 A jack');
+    expect(midSentence('NC')).toBe('NC');
+  });
+
+  it('go without the explanation behind them', () => {
+    expect(legName('Cathode (−, short leg, flat side)')).toBe('cathode');
+    expect(legName('Leg 1')).toBe('leg 1');
   });
 });

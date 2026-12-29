@@ -8,6 +8,9 @@ export type MotionPref = 'system' | 'reduce' | 'full';
  */
 export type FlowStyle = 'conventional' | 'electron';
 
+/** Resistors in a schematic: a box (IEC, most of the world) or a zigzag (the United States). */
+export type ResistorStyle = 'box' | 'zigzag';
+
 /** Everything the user can change in Settings. Persisted in localStorage. */
 export interface SettingsData {
   sound: boolean;
@@ -21,10 +24,16 @@ export interface SettingsData {
   currentDots: boolean;
   /** Colour wires and legs by their voltage. */
   voltageColors: boolean;
+  /** Say in words what goes on. */
   narration: boolean;
+  /** Say so when somebody discovers something. */
+  discoveries: boolean;
   minimap: boolean;
   /** Show part labels (R1, LED1) on the bench. */
   labels: boolean;
+  resistors: ResistorStyle;
+  /** Keep the bench in sight next to the schematic and the charges. */
+  sideBySide: boolean;
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
@@ -38,8 +47,11 @@ export const DEFAULT_SETTINGS: SettingsData = {
   currentDots: true,
   voltageColors: true,
   narration: false,
+  discoveries: true,
   minimap: true,
   labels: true,
+  resistors: 'box',
+  sideBySide: false,
 };
 
 export const SETTINGS_KEY = 'copper-sandbox:settings:v1';
@@ -51,8 +63,10 @@ const BOOLEANS = [
   'currentDots',
   'voltageColors',
   'narration',
+  'discoveries',
   'minimap',
   'labels',
+  'sideBySide',
 ] as const;
 
 /** Merge untrusted stored data over the defaults, dropping anything malformed. */
@@ -70,5 +84,6 @@ export function sanitizeSettings(raw: unknown): SettingsData {
   if (typeof r.theme === 'string' && (THEME_IDS as string[]).includes(r.theme))
     out.theme = r.theme as ThemeId;
   if (r.flow === 'conventional' || r.flow === 'electron') out.flow = r.flow;
+  if (r.resistors === 'box' || r.resistors === 'zigzag') out.resistors = r.resistors;
   return out;
 }

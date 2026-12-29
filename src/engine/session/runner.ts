@@ -7,11 +7,14 @@
  * real time passed. That keeps it deterministic and testable.
  */
 import { cloneCircuit } from '../circuit';
-import { compileNetlist } from '../netlist';
-import { Simulator, type SimSnapshot } from '../sim/simulator';
-import type { Circuit, Diagnostic } from '../types';
+import { explainDamage, Monitor } from '../diagnose';
+import { compileNetlist, type Netlist } from '../netlist';
+import { PART_DEFS } from '../parts/defs';
+import { Simulator, type Carry, type SimSnapshot } from '../sim/simulator';
+import type { Circuit, Props } from '../types';
 import {
   SPEEDS,
+  type BenchEvent,
   type RunnerCommand,
   type RunnerEvent,
   type RunnerStatus,
@@ -31,9 +34,21 @@ export interface RunnerOptions {
   now?: () => number;
 }
 
+/** How far to look ahead (s) to see what a change does while paused. */
+const PEEK = 1e-4;
+
+/** Frames a second at most: how much simulated time one stands for depends on the speed. */
+const FRAMES = 30;
+
 interface Snap {
   time: number;
   snap: SimSnapshot;
+}
+
+/** A part's properties without those that only change how a reading is shown. */
+function electrical(type: string, props: Props): string {
+  const views = PART_DEFS[type]?.props.filter((p) => p.view).map((p) => p.key) ?? [];
+  return JSON.stringify(props, (key, value: unknown) => (views.includes(key) ? undefined : value));
 }
 
 export class Runner {
@@ -51,9 +66,19 @@ export class Runner {
   private cursor = -1;
   private sinceSnapshot = 0;
   private sinceFrame = 0;
+  /** The last picture sent of every oscilloscope. */
+  private pictures = new Map<string, number>();
   /** Buttons held down, so a rebuilt simulator has them held too. */
   private inputs = new Map<string, number>();
-  private diagKey = '';
+  /** Warns about parts being pushed too hard. */
+  private readonly monitor = new Monitor();
+  /** The solver's complaints and the number of problems that were last sent. */
+  private solverKey = '';
+  private reported = 0;
+  /** Counts what broke (or was undone by rewinding); see `seen` in the protocol. */
+  private seq = 0;
+  /** Changes of that kind the UI may not have heard of yet. */
+  private unseen: { seq: number; part: string; props: Props }[] = [];
   private readonly opts: Required<RunnerOptions>;
 
   constructor(
@@ -87,7 +112,7 @@ export class Runner {
   private dispatch(cmd: RunnerCommand): void {
     switch (cmd.type) {
       case 'circuit':
-        this.load(cmd.circuit, cmd.version, !!cmd.fresh);
+        this.load(cmd.circuit, cmd.version, !!cmd.fresh, cmd.seen ?? Infinity);
         this.frame(true);
         return;
       case 'run':
@@ -120,12 +145,14 @@ export class Runner {
       case 'reset':
         if (!this.circuit) return;
         this.inputs.clear();
-        this.sim = new Simulator(compileNetlist(this.circuit));
+        this.sim = this.build(compileNetlist(this.circuit));
+        this.forgetProblems();
         this.resetTimeline();
         this.frame(true);
         return;
       case 'speed':
         this.speed = Math.min(SPEEDS.at(-1)!, Math.max(SPEEDS[0]!, cmd.speed));
+        this.sim?.pace(this.speed / FRAMES);
         this.frame(false);
         return;
       case 'input':
@@ -143,49 +170,70 @@ export class Runner {
 
   // ---------------------------------------------------------------- circuit changes
 
+  private build(netlist: Netlist, carry?: Carry): Simulator {
+    return new Simulator(netlist, { pace: this.speed / FRAMES, ...(carry ? { carry } : {}) });
+  }
+
   /**
    * Take a new version of the circuit. Moving things around changes nothing electrical;
    * property tweaks are applied live; anything else rebuilds the simulator and carries the
    * running state across, so editing never forces a restart.
    */
-  private load(circuit: Circuit, version: number, fresh: boolean): void {
+  private load(circuit: Circuit, version: number, fresh: boolean, seen: number): void {
     const before = this.circuit;
     this.version = version;
     this.circuit = cloneCircuit(circuit);
+    // What broke while this circuit was on its way here is still broken.
+    this.unseen = fresh ? [] : this.unseen.filter((u) => u.seq > seen);
+    for (const u of this.unseen) this.mark(u.part, u.props);
     const netlist = compileNetlist(this.circuit);
     if (!this.sim || fresh || !before) {
       this.inputs.clear();
-      this.sim = new Simulator(netlist);
+      this.sim = this.build(netlist);
+      this.forgetProblems();
       this.resetTimeline();
       if (fresh) this.running = false;
       return;
     }
     if (netlist.signature === this.sim.netlist.signature) {
       const old = new Map(before.parts.map((p) => [p.id, p]));
+      let tweaked = false;
       let ok = true;
       for (const part of this.circuit.parts) {
         const prev = old.get(part.id);
-        if (prev && JSON.stringify(prev.props) !== JSON.stringify(part.props)) {
-          if (
-            !this.sim.setProps(
-              part.id,
-              netlist.parts[netlist.partIndex.get(part.id) ?? -1]?.props ?? part.props,
-            )
-          )
-            ok = false;
-        }
+        if (!prev || electrical(part.type, prev.props) === electrical(part.type, part.props)) continue;
+        tweaked = true;
+        const props = netlist.parts[netlist.partIndex.get(part.id) ?? -1]?.props ?? part.props;
+        if (!this.sim.setProps(part.id, props)) ok = false;
       }
       if (ok) {
+        // Nothing electrical changed: the history (and the future, when rewound) still holds.
+        if (!tweaked) return;
         this.leaveRewind();
+        this.recheck(netlist);
         return;
       }
     }
-    const carry = this.sim.carry();
-    this.sim = new Simulator(netlist, { carry });
+    this.sim = this.build(netlist, this.sim.carry());
     for (const [id, v] of this.inputs) this.sim.input(id, v);
     this.goal = this.sim.t;
     // Snapshots belong to the old circuit: the history starts again from here.
     this.resetTimeline();
+    this.recheck(netlist);
+  }
+
+  /** The circuit works differently now: see which warnings still hold. */
+  private recheck(netlist: Netlist): void {
+    const sim = this.sim!;
+    sim.recheck();
+    this.monitor.refresh();
+    if (this.running) return;
+    // Paused, nothing would show itself: let a copy run on for an instant and look at that.
+    const copy = this.build(netlist, sim.carry());
+    for (const [id, v] of this.inputs) copy.input(id, v);
+    copy.recheck();
+    copy.run(PEEK);
+    this.report(copy, true);
   }
 
   // ---------------------------------------------------------------- time
@@ -225,28 +273,49 @@ export class Runner {
     }
   }
 
-  /** Pass on sounds, damage and solver trouble. */
+  /** Pass on sounds, what broke (and why), and how the rest is coping. */
   private afterRun(): void {
     const sim = this.sim;
     if (!sim) return;
-    const events = sim.takeEvents();
-    if (events.length) {
+    const events = sim.takeEvents().map((e): BenchEvent => {
+      if (e.kind === 'sound') return e;
       // Keep our circuit copy in step, so the UI writing the damage back is not a change.
-      for (const e of events) {
-        if (e.kind !== 'damage') continue;
-        const part = this.circuit?.parts.find((p) => p.id === e.part);
-        if (part) part.props = { ...part.props, ...e.props };
-      }
-      this.emit({ type: 'events', events });
-    }
-    this.diagnostics(sim.solverDiagnostics);
+      this.mark(e.part, e.props);
+      this.unseen.push({ seq: ++this.seq, part: e.part, props: e.props });
+      const diagnostic = explainDamage(sim, e);
+      return { kind: 'damage', part: e.part, props: e.props, diagnostic, seq: this.seq };
+    });
+    if (events.length) this.emit({ type: 'events', events });
+    this.report();
   }
 
-  private diagnostics(list: Diagnostic[]): void {
-    const key = list.map((d) => d.code).join(',');
-    if (key === this.diagKey) return;
-    this.diagKey = key;
-    this.emit({ type: 'diagnostics', diagnostics: list.map((d) => ({ ...d })) });
+  /** Write a part's condition into our copy of the circuit. */
+  private mark(id: string, props: Props): void {
+    const part = this.circuit?.parts.find((p) => p.id === id);
+    if (part) part.props = { ...part.props, ...props };
+  }
+
+  /**
+   * Send the problems right now, if they are not what was sent last. `final`: time stands
+   * still, so there is no waiting to see how things develop.
+   */
+  private report(sim = this.sim, final = false): void {
+    if (!sim) return;
+    const changed = this.monitor.look(sim, final);
+    const key = sim.solverDiagnostics.map((d) => d.code).join(',');
+    if (!changed && key === this.solverKey) return;
+    this.solverKey = key;
+    const diagnostics = [...sim.solverDiagnostics, ...this.monitor.list].map((d) => ({ ...d }));
+    this.reported = diagnostics.length;
+    this.emit({ type: 'diagnostics', diagnostics });
+  }
+
+  /** Starting over: whatever was wrong is history. */
+  private forgetProblems(): void {
+    this.monitor.clear();
+    this.solverKey = '';
+    if (this.reported) this.emit({ type: 'diagnostics', diagnostics: [] });
+    this.reported = 0;
   }
 
   // ---------------------------------------------------------------- timeline
@@ -289,7 +358,30 @@ export class Runner {
     for (const [id, v] of this.inputs) sim.input(id, v);
     this.cursor = i === this.timeline.length - 1 ? -1 : i;
     this.goal = sim.t;
+    this.matchParts();
+    this.monitor.refresh();
+    this.report(sim, true);
     this.frame(true);
+  }
+
+  /** After jumping in time: what was still whole then is whole again (and the other way round). */
+  private matchParts(): void {
+    const parts: { id: string; props: Props }[] = [];
+    for (const part of this.circuit?.parts ?? []) {
+      const d = this.sim?.device(part.id);
+      if (!d) continue;
+      const props = d.wreckage();
+      // (A mark that isn't there means the same as an empty one.)
+      if (Object.entries(props).every(([k, v]) => (part.props[k] || 0) === (v || 0))) continue;
+      parts.push({ id: part.id, props });
+    }
+    if (!parts.length) return;
+    const seq = ++this.seq;
+    for (const p of parts) {
+      this.mark(p.id, p.props);
+      this.unseen.push({ seq, part: p.id, props: p.props });
+    }
+    this.emit({ type: 'parts', parts, seq });
   }
 
   private stepBack(): void {
@@ -330,6 +422,12 @@ export class Runner {
     const sim = this.sim;
     if (!sim) return;
     this.sinceFrame = 0;
-    this.emit({ type: 'frame', frame: sim.frame(), status: this.status(), full });
+    const frame = sim.frame();
+    // A picture that was sent already is still on the screen.
+    for (const [id, { seq }] of Object.entries(frame.traces)) {
+      if (!full && this.pictures.get(id) === seq) delete frame.traces[id];
+      this.pictures.set(id, seq);
+    }
+    this.emit({ type: 'frame', frame, status: this.status(), full });
   }
 }

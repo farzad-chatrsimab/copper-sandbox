@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { formatSI, type PartInstance } from '../../engine';
+  import { times } from '../../content/story/phrases';
+  import { formatSI, legName, type PartInstance } from '../../engine';
+  import { ampsText as showAmps, clampedWire, NO_AMPS, wireAmps } from '../bench/live';
+  import { NO_WATTS, voltsText } from '../bench/readings';
+  import { doc } from '../state/doc.svelte';
   import { sim } from '../state/sim.svelte';
 
   interface Props {
@@ -25,6 +29,8 @@
     emf: { label: 'Voltage inside', show: (v) => formatSI(v, 'V') },
     kelvin: { label: 'Filament', show: (v) => `${Math.round(v - 273.15).toLocaleString()} °C` },
     glow: { label: 'Glow', show: (v) => `${Math.round(v * 100)} %` },
+    celsius: { label: 'Temperature', show: (v) => `${Math.round(v)} °C` },
+    smoke: null, // you see it on the bench
     heat: { label: 'Fuse heat', show: (v) => `${Math.round(Math.min(1, v) * 100)} % of melting` },
     blown: { label: 'Blown', show: (v) => (v ? 'Yes' : 'No') },
     energized: { label: 'Coil pulled in', show: (v) => (v ? 'Yes: the contacts switched' : 'No') },
@@ -35,7 +41,18 @@
     vbe: { label: 'Base to emitter', show: (v) => formatSI(v, 'V') },
     id: { label: 'Drain current', show: (v) => formatSI(v, 'A') },
     vgs: { label: 'Gate to source', show: (v) => formatSI(v, 'V') },
+    limiting: { label: 'Holding the current back', show: (v) => (v ? 'Yes: it is at its limit' : 'No') },
+    regulated: null, // the same as at its output
+    tripped: { label: 'Switched itself off', show: (v) => (v ? 'Yes: too hot' : 'No') },
+    high: { label: 'Its output is', show: (v) => (v ? 'High' : 'Low') },
+    signal: null,
+    most: { label: 'This light lets through about', show: (v) => formatSI(v, 'A') },
     vds: { label: 'Drain to source', show: (v) => formatSI(v, 'V') },
+    phase: null, // the dot on its little screen
+    blinks: { label: 'Goes on and off', show: (v) => times(v) },
+    hz: { label: 'Its note', show: (v) => (v ? formatSI(v, 'Hz') : 'Silent') },
+    loud: { label: 'Loudness', show: (v) => `${Math.round(v * 100)} %` },
+    square: null,
   };
 
   const rows = $derived.by((): Row[] => {
@@ -45,8 +62,21 @@
     if (i === undefined) return [];
     const p = live.netlist.parts[i]!;
     const out: Row[] = [];
+    // (These two show what they measure in a panel of their own.)
+    if (p.type === 'meter' || p.type === 'scope') return [];
+    if (p.type === 'flag') {
+      const v = sim.joined(part.id, 0) ? sim.legVoltage(part.id, 0) : null;
+      return [{ label: 'Voltage here', value: v === null ? 'It touches nothing' : voltsText(v) }];
+    }
+    if (p.type === 'clamp') {
+      const wire = clampedWire(doc.scene, part);
+      const amps = wire === null ? null : wireAmps(live, doc.scene, wire);
+      return [
+        { label: 'Current in the wire', value: amps === null ? 'It is not around a wire' : showAmps(amps) },
+      ];
+    }
     const legs = p.legs;
-    const legName = (j: number) => legs[j]!.label.split(' (')[0]!.toLowerCase();
+    const nameOf = (j: number) => legName(legs[j]!.label);
     if (legs.length === 2 && p.type !== 'ground') {
       const v0 = sim.legVoltage(part.id, 0);
       const v1 = sim.legVoltage(part.id, 1);
@@ -55,8 +85,8 @@
       const amps = sim.legCurrent(part.id, 0) ?? 0;
       out.push({
         label: 'Current through',
-        value: formatSI(Math.abs(amps), 'A'),
-        hint: Math.abs(amps) < 1e-9 ? 'None' : `In at the ${legName(amps > 0 ? 0 : 1)}`,
+        value: showAmps(amps),
+        ...(Math.abs(amps) < NO_AMPS ? {} : { hint: `In at the ${nameOf(amps > 0 ? 0 : 1)}` }),
       });
     } else {
       legs.forEach((_, j) => {
@@ -65,17 +95,17 @@
         out.push({
           label: legs[j]!.label.split(' (')[0]!,
           value:
-            `${v === null ? '–' : formatSI(v, 'V')} · ${formatSI(Math.abs(amps), 'A')} ${Math.abs(amps) < 1e-9 ? '' : amps > 0 ? 'in' : 'out'}`.trim(),
+            `${v === null ? '–' : formatSI(v, 'V')} · ${showAmps(amps)} ${Math.abs(amps) < NO_AMPS ? '' : amps > 0 ? 'in' : 'out'}`.trim(),
         });
       });
     }
     for (const [k, v] of Object.entries(live.frame.readouts[part.id] ?? {})) {
       const spec = READOUTS[k];
-      if (spec === null || !Number.isFinite(v)) continue;
+      if (spec === null || !Number.isFinite(v) || (k === 'blinks' && !v)) continue;
       if (spec) out.push({ label: spec.label, value: spec.show(v) });
     }
     const watts = sim.power(part.id);
-    if (watts !== null && Math.abs(watts) > 1e-9)
+    if (watts !== null && Math.abs(watts) > NO_WATTS)
       out.push({ label: 'Heat', value: formatSI(Math.abs(watts), 'W') });
     return out;
   });
@@ -87,7 +117,7 @@
   }
 </script>
 
-{#if sim.powered}
+{#if sim.powered && part.type !== 'meter' && part.type !== 'scope'}
   <section class="live" aria-label="Live readings">
     <h3>Live <span class="dot" class:on={sim.running}></span></h3>
     {#if rows.length}

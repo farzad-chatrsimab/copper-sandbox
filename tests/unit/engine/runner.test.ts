@@ -151,4 +151,75 @@ describe('Runner', () => {
     host.send({ type: 'step', seconds: 0.01 });
     expect(leg(last())).toBeCloseTo(0.01, 4);
   });
+
+  it('keeps track of lights that burn out one after the other, there and back', () => {
+    const { host, events, advance } = setup();
+    const b = new CircuitBuilder();
+    const ps = b.part('supply', 0, 0, { volts: 9, limit: 3 });
+    const led = b.part('rgb', 10, 0, {}, { id: 'led' });
+    const [r1, r2] = [b.part('resistor', 20, 0, { ohms: 10 }), b.part('resistor', 30, 0, { ohms: 45 })];
+    b.connect(ps, '+', r1, 'a').connect(r1, 'b', led, 'r').connect(led, 'com', ps, '-');
+    b.connect(ps, '+', r2, 'a').connect(r2, 'b', led, 'b');
+    host.send({ type: 'circuit', circuit: b.circuit, version: 1 });
+    host.send({ type: 'run' });
+    for (let i = 0; i < 90; i++) advance(33);
+    const broke = events
+      .flatMap((e) => (e.type === 'events' ? e.events : []))
+      .filter((e) => e.kind === 'damage');
+    const lights = broke.filter((e) => e.part === 'led');
+    expect(lights.map((e) => e.props)).toEqual([
+      { dead: 'burnt', lost: 1 },
+      { dead: 'burnt', lost: 5 },
+    ]);
+    expect(lights.map((e) => e.diagnostic.title)).toEqual([
+      "LED1's red light burned out",
+      "LED1's blue light burned out",
+    ]);
+    const marks = () =>
+      events.flatMap((e) => (e.type === 'parts' ? e.parts : [])).filter((p) => p.id === 'led');
+    host.send({ type: 'seek', index: 0 });
+    expect(marks().at(-1)!.props).toEqual({ dead: '', lost: 0 });
+    host.send({ type: 'seek', index: 1e6 });
+    expect(marks().at(-1)!.props).toEqual({ dead: 'burnt', lost: 5 });
+  });
+
+  it('keeps the past when only the view on it changes', () => {
+    const { host, advance, last } = setup();
+    const b = new CircuitBuilder('Scope');
+    b.part('generator', 0, 0, { hz: 50, vpp: 6 }, { id: 'fg' });
+    b.part('scope', 20, 0, { time: 5e-3 }, { id: 'osc' });
+    b.connect('fg', '+', 'osc', '1').connect('fg', '-', 'osc', 'gnd');
+    host.send({ type: 'circuit', circuit: b.circuit, version: 1 });
+    host.send({ type: 'run' });
+    for (let i = 0; i < 20; i++) advance(33);
+    host.send({ type: 'pause' });
+    const { count } = last().status.timeline;
+    // How many volts a square stands for is only how it is drawn…
+    const taller = cloneCircuit(b.circuit);
+    taller.parts.find((p) => p.id === 'osc')!.props.volts1 = 0.5;
+    host.send({ type: 'circuit', circuit: taller, version: 2 });
+    expect(last().status.timeline.count).toBe(count);
+    expect(last().status.version).toBe(2);
+    // …and the trace is still there, for a picture that is drawn anew.
+    expect(last().frame.traces.osc ?? 'as before').toBeTruthy();
+  });
+
+  it('sends the picture of an oscilloscope only when there is a new one', () => {
+    const { host, advance, frames } = setup();
+    const b = new CircuitBuilder('Slow');
+    // Triggers once in half a second: most frames have nothing new to show.
+    b.part('generator', 0, 0, { hz: 2, vpp: 6 }, { id: 'fg' });
+    b.part('scope', 20, 0, { time: 5e-3, mode: 'normal' }, { id: 'osc' });
+    b.connect('fg', '+', 'osc', '1').connect('fg', '-', 'osc', 'gnd');
+    host.send({ type: 'circuit', circuit: b.circuit, version: 1 });
+    host.send({ type: 'run' });
+    for (let i = 0; i < 60; i++) advance(33);
+    const seqs = frames().flatMap((f) =>
+      f.type === 'frame' && f.frame.traces.osc ? [f.frame.traces.osc.seq] : [],
+    );
+    expect(frames().length).toBeGreaterThan(50);
+    expect(seqs.length).toBeGreaterThanOrEqual(3);
+    expect(seqs.length).toBeLessThanOrEqual(6);
+    expect(new Set(seqs).size).toBe(seqs.length);
+  });
 });

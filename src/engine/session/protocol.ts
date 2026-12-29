@@ -5,9 +5,9 @@
  *
  * Everything here is plain, structured-clone-friendly data.
  */
-import type { DeviceEvent } from '../devices';
+import type { PartSound } from '../devices';
 import type { SimFrame } from '../sim/simulator';
-import type { Circuit, Diagnostic } from '../types';
+import type { Circuit, Diagnostic, Props } from '../types';
 
 /** How often hosts advance the simulation (real milliseconds). */
 export const TICK_MS = 16;
@@ -20,8 +20,12 @@ export const SPEEDS = [0.0001, 0.001, 0.01, 0.1, 0.25, 0.5, 1, 2, 5, 10] as cons
 
 /** UI → runner. */
 export type RunnerCommand =
-  /** The circuit changed (or was opened). `version` is echoed in frames. */
-  | { type: 'circuit'; circuit: Circuit; version: number; fresh?: boolean }
+  /**
+   * The circuit changed (or was opened). `version` is echoed in frames. `seen` is the `seq` of
+   * the last breakage (or repair by rewinding) this circuit already takes into account, so an
+   * edit that crossed one on its way here can't undo it; left out, it takes in all of them.
+   */
+  | { type: 'circuit'; circuit: Circuit; version: number; fresh?: boolean; seen?: number }
   /** Power on: let time run. */
   | { type: 'run' }
   | { type: 'pause' }
@@ -64,11 +68,21 @@ export interface RunnerStatus {
   stepsPerSecond: number;
 }
 
+/** Something that happened on the bench. */
+export type BenchEvent =
+  | { kind: 'sound'; part: string; name: PartSound }
+  /** A part broke: the UI writes the props back to the circuit and shows why it happened. */
+  | { kind: 'damage'; part: string; props: Props; diagnostic: Diagnostic; seq: number };
+
 /** Runner → UI. */
 export type RunnerEvent =
   | { type: 'frame'; frame: SimFrame; status: RunnerStatus; full: boolean }
-  /** Sounds and lasting changes (a fuse blew): the UI writes the props back to the circuit. */
-  | { type: 'events'; events: DeviceEvent[] }
-  /** Problems the solver found while running. */
+  | { type: 'events'; events: BenchEvent[] }
+  /**
+   * Rewinding went back past a breakage (or forward over one again): the parts whose
+   * condition changed, with the props to write back to the circuit.
+   */
+  | { type: 'parts'; parts: { id: string; props: Props }[]; seq: number }
+  /** The problems right now: parts pushed too hard, and trouble the solver ran into. */
   | { type: 'diagnostics'; diagnostics: Diagnostic[] }
   | { type: 'error'; message: string };

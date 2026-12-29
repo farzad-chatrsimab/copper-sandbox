@@ -29,7 +29,7 @@ Useful scripts:
 | ------------------ | --------------------------------------------- |
 | `npm run dev`      | Start the Vite dev server                     |
 | `npm test`         | Run the Vitest unit tests (engine, solver, …) |
-| `npm run test:e2e` | Run the Playwright smoke tests (builds first) |
+| `npm run test:e2e` | Run the Playwright tests (builds first)       |
 | `npm run lint`     | ESLint + Prettier check                       |
 | `npm run format`   | Format everything with Prettier               |
 | `npm run check`    | `svelte-check` + TypeScript in strict mode    |
@@ -39,15 +39,16 @@ Before opening a pull request, please make sure `npm run lint`, `npm run check`,
 
 ## Where things live
 
-| Folder          | Contents                                                                  |
-| --------------- | ------------------------------------------------------------------------- |
-| `src/engine/`   | Pure TypeScript simulation: netlist compiler, solver, device models       |
-| `src/ui/board/` | The bench canvas: geometry, sprites, renderer, camera, pointer controller |
-| `src/ui/`       | Svelte 5 components (menus, drawer, inspector, instruments, panels…)      |
-| `src/content/`  | Field Guide entries, scenarios and challenges (plain data)                |
-| `src/audio/`    | Web Audio chiptune sound effects                                          |
-| `src/styles/`   | The 16-colour palette, themes and design tokens                           |
-| `docs/`         | Architecture and engine notes                                             |
+| Folder                 | Contents                                                                  |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `src/engine/`          | Pure TypeScript simulation: netlist compiler, solver, device models       |
+| `src/engine/diagnose/` | Why things break and what would help: the words, and the search for a fix |
+| `src/ui/bench/`        | The bench canvas: geometry, sprites, renderer, camera, pointer controller |
+| `src/ui/`              | Svelte 5 components (menus, drawer, inspector, instruments, panels…)      |
+| `src/content/`         | Field Guide, ready-made circuits, challenges, narrator and discoveries    |
+| `src/audio/`           | Web Audio chiptune sound effects                                          |
+| `src/styles/`          | The 16-colour palette, themes and design tokens                           |
+| `docs/`                | Architecture and engine notes                                             |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how a bench turns into a running circuit.
 
@@ -55,9 +56,28 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how a bench turns into a ru
 
 1. Define it in `src/engine/parts/` (legs, properties, ratings, docs) and give it a device model that stamps
    itself into the circuit matrix.
-2. Draw its sprite using palette slots only.
-3. Add a Field Guide entry (a plain explanation, an analogy and "Under the hood").
-4. Add unit tests for its behaviour in `tests/unit/engine/`, checked against a hand calculation.
+2. Let it break the way the real one does. Say how it heats up and what it can stand in
+   `src/engine/parts/heat.ts`, with the datasheet, and explain what went wrong (and a way out) in
+   `src/engine/diagnose/explain.ts`.
+3. Draw its sprite using palette slots only, whole and broken (`src/ui/bench/sprites.ts`). The other views need
+   something, too: a symbol for the schematic (`src/ui/schematic/`), its piece of the landscape
+   (`src/ui/charges/pieces.ts`) and, if there is something to see in it, a look inside (`src/ui/inside/`).
+4. Add a Field Guide entry in `src/content/guide/`: a plain explanation, an analogy, "Under the hood", and a
+   small circuit that shows it at work.
+5. Use it in a ready-made circuit (`src/content/scenarios/`), and give the narrator a word for what it does
+   (`src/content/story/observer.ts`).
+6. Add unit tests for its behaviour in `tests/unit/engine/`, checked against a hand calculation.
+
+Many tests go through all parts there are, so they tell you what is still missing.
+
+## Adding a circuit or a challenge
+
+Both are a few lines of text and a bench in words: `b.across('led', 'e5', 'e6')` puts an LED into the holes e5 and
+e6 (see `src/circuits/bench.ts`). Wires find their own way.
+
+- What a ready-made circuit says has to be true. Its test tries out every step and checks the numbers.
+- A challenge judges what a circuit does, never how it is built. Test it with a solution you didn't have in mind,
+  and with one that is nearly right.
 
 ## Commit messages
 
@@ -66,4 +86,4 @@ body when it isn't obvious.
 
 ## Reporting bugs
 
-Share links are the best bug reports: use **File → Share link** and paste the URL into the issue.
+Share links are the best bug reports: use the **Share** button at the top right and paste the link into the issue.

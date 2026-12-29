@@ -10,6 +10,7 @@ export {
   cloneCircuit,
   nextId,
   nextLabel,
+  hasName,
   partLabels,
   circuitIds,
 } from './circuit';
@@ -25,4 +26,9 @@ export type { SimFrame, SimSnapshot, SimOptions } from './sim/simulator';
 export { CurrentSolver, distributeCurrents } from './sim/currents';
 export type { CurrentGraph } from './sim/currents';
 export type { DeviceEvent } from './devices';
+export { damageOf, damageProps, damageText } from './parts/damage';
+export type { Damage } from './parts/damage';
+export { ROOM } from './parts/heat';
+export * from './instruments';
+export { applyChange, mended, turnedRound } from './diagnose';
 export * from './session/protocol';

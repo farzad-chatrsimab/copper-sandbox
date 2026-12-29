@@ -45,6 +45,10 @@ export function nextLabel(c: Circuit, type: string): string {
   return `${prefix}${max + 1}`;
 }
 
+/** Whether somebody gave a part a name of its own: OUT, and not LED1. */
+export const hasName = (p: PartInstance): boolean =>
+  !!p.label && p.label.replace(/\d+$/, '') !== PART_DEFS[p.type]?.prefix;
+
 /** Labels for every part: its own, or prefix + number for parts without one. */
 export function partLabels(c: Circuit): Map<string, string> {
   const out = new Map<string, string>();
